@@ -240,7 +240,6 @@ public final class IptvEngine {
         var tasks = new ArrayList<Callable<Void>>();
         total = candidates.size();
         var selection = settings.selection();
-        var good = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>(); // per channel
         boolean quick = selection.mode() == Selection.Mode.QUICK;
         // most promising first, so that quick mode can stop early
         var order = candidates.keySet().stream()
