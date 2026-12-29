@@ -51,4 +51,19 @@ class EngineFailureTest {
             assertTrue(Files.readString(data.resolve("health.tsv")).contains("/a.ts"));
         }
     }
+
+    @Test
+    void f2_errorPageWithStatus200DoesNotReplaceTheCache() throws Exception {
+        try (var origin = new TestOrigin()) {
+            origin.list("/one", "/a.ts");
+            var engine = origin.engine(data, "/one");
+            engine.refresh();
+            origin.pages.put("/one", "<html>maintenance</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            for (int i = 0; i < 2; i++) {
+                var report = engine.refresh();
+                assertEquals(1, report.published());
+                assertEquals(1, report.sourceErrors().size());
+            }
+        }
+    }
 }
