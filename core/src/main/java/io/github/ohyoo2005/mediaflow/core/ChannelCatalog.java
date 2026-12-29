@@ -16,17 +16,24 @@ public final class ChannelCatalog {
 
     public record Channel(String id, String group, String name) {}
 
-    private final Map<String, Channel> channels = new LinkedHashMap<>();
-    private final Map<String, String> aliases = new LinkedHashMap<>();
-
     private static final int REGEX_NAME_LIMIT = 128; // names come from remote lists
 
     private record RegexAlias(Pattern pattern, String target) {}
 
-    private final List<RegexAlias> regexAliases = new ArrayList<>();
+    /** Swapped as a whole, so a reader never sees a half-applied change. */
+    private record State(Map<String, Channel> channels, Map<String, String> aliases, List<RegexAlias> patterns) {}
+
+    private volatile State state;
 
     /** @param groups group name to channel names; @param aliasMap channel name to other spellings */
     public ChannelCatalog(Map<String, List<String>> groups, Map<String, List<String>> aliasMap) {
+        replace(groups, aliasMap);
+    }
+
+    void replace(Map<String, List<String>> groups, Map<String, List<String>> aliasMap) {
+        var channels = new LinkedHashMap<String, Channel>();
+        var aliases = new LinkedHashMap<String, String>();
+        var patterns = new ArrayList<RegexAlias>();
         groups.forEach((group, names) -> names.forEach(name -> {
             String key = normalize(name);
             channels.putIfAbsent(key, new Channel(Ids.of(key), group, name));
@@ -37,11 +44,16 @@ public final class ChannelCatalog {
                 return;
             }
             try {
-                regexAliases.add(new RegexAlias(Pattern.compile(o.substring(3)), normalize(name)));
+                patterns.add(new RegexAlias(Pattern.compile(o.substring(3)), normalize(name)));
             } catch (PatternSyntaxException e) {
                 throw new IllegalArgumentException("invalid alias pattern " + o.substring(3), e);
             }
         }));
+        state = new State(channels, aliases, patterns);
+    }
+
+    boolean contains(String channelId) {
+        return state.channels().values().stream().anyMatch(c -> c.id().equals(channelId));
     }
 
     static String normalize(String name) {
@@ -51,17 +63,18 @@ public final class ChannelCatalog {
     }
 
     public Optional<Channel> match(String name) {
+        var now = state;
         String key = normalize(name);
-        var exact = channels.get(aliases.getOrDefault(key, key));
+        var exact = now.channels().get(now.aliases().getOrDefault(key, key));
         if (exact != null || name.length() > REGEX_NAME_LIMIT) return Optional.ofNullable(exact);
-        return regexAliases.stream()
+        return now.patterns().stream()
                 .filter(r -> r.pattern().matcher(name).find())
-                .map(r -> channels.get(r.target()))
+                .map(r -> now.channels().get(r.target()))
                 .filter(Objects::nonNull)
                 .findFirst();
     }
 
     public List<Channel> all() {
-        return List.copyOf(channels.values());
+        return List.copyOf(state.channels().values());
     }
 }
