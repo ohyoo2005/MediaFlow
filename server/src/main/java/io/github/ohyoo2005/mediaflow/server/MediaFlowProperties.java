@@ -8,7 +8,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import io.github.ohyoo2005.mediaflow.core.Selection;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.scheduling.support.CronExpression;
@@ -37,16 +40,35 @@ public record MediaFlowProperties(
         @DefaultValue @Valid List<GroupConfig> channels,
         @DefaultValue List<String> epgSources,
         @DefaultValue("") String templateFile,
-        @DefaultValue("") String aliasFile) {
+        @DefaultValue("") String aliasFile,
+        @DefaultValue({"success", "resolution", "speed"}) List<String> sortBy,
+        Map<Integer, Double> minSpeedByHeight,
+        @DefaultValue("0") int minHeight,
+        @DefaultValue("0") int maxHeight,
+        @DefaultValue List<String> excludedCodecs,
+        @DefaultValue List<String> pinned,
+        @DefaultValue("full") Selection.Mode testMode) {
 
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);
         requireStrong("playlist-token", playlistToken);
         requireFile("template-file", templateFile);
         requireFile("alias-file", aliasFile);
+        new Selection(sortBy, minSpeedByHeight == null ? Map.of() : minSpeedByHeight, minHeight, maxHeight,
+                Set.copyOf(excludedCodecs), pinned, testMode);
+        for (var source : sources) {
+            if (source.userAgent() != null && !source.userAgent().matches("[ -~]{0,200}")) {
+                throw new IllegalArgumentException("mediaflow.sources user-agent must be printable ASCII: " + source.id());
+            }
+        }
         if (!"-".equals(refreshCron) && !CronExpression.isValidExpression(refreshCron)) {
             throw new IllegalArgumentException("mediaflow.refresh-cron is not a valid cron expression: " + refreshCron);
         }
+    }
+
+    Selection selection() {
+        return new Selection(sortBy, minSpeedByHeight == null ? Map.of() : minSpeedByHeight, minHeight, maxHeight,
+                Set.copyOf(excludedCodecs), pinned, testMode);
     }
 
     private static void requireFile(String name, String location) {
@@ -65,7 +87,7 @@ public record MediaFlowProperties(
     public record GrantConfig(@NotBlank String id, @NotBlank String host, String pathPrefix, @NotBlank String basis,
                               LocalDate validUntil, boolean lan) {}
 
-    public record SourceConfig(@NotBlank String id, @NotBlank String location) {}
+    public record SourceConfig(@NotBlank String id, @NotBlank String location, @DefaultValue("") String userAgent) {}
 
     public record GroupConfig(@NotBlank String group, @DefaultValue @Valid List<ChannelConfig> items) {}
 

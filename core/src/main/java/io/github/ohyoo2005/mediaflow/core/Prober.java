@@ -15,10 +15,13 @@ import java.util.regex.Pattern;
  */
 public final class Prober {
 
-    public record Measurement(boolean ok, String reason, double kilobytesPerSecond, long delayMillis, int height) {
-        static Measurement fail(String reason) { return new Measurement(false, reason, 0, -1, 0); }
+    public record Measurement(boolean ok, String reason, double kilobytesPerSecond, long delayMillis, int height,
+                              String codec) {
+        static Measurement fail(String reason) { return new Measurement(false, reason, 0, -1, 0, ""); }
     }
 
+    private static final Pattern HEIGHT = Pattern.compile("(?m)^height=(\\d{1,5})\\s*$");
+    private static final Pattern CODEC = Pattern.compile("(?m)^codec_name=([\\w-]+)\\s*$");
     private static final int PLAYLIST_LIMIT = 1024 * 1024;
     private static final int SAMPLE_LIMIT = 2 * 1024 * 1024;
     private static final Pattern RESOLUTION = Pattern.compile("RESOLUTION=\\d+x(\\d+)");
@@ -30,11 +33,21 @@ public final class Prober {
     private final SafeFetcher fetcher;
     private final Duration timeout;
     private final String ffprobe;
+    private volatile boolean inspectionFailed;
+
+    private record Media(int height, String codec) {
+        static final Media UNKNOWN = new Media(0, "");
+    }
 
     public Prober(SafeFetcher fetcher, Duration timeout, String ffprobe) {
         this.fetcher = fetcher;
         this.timeout = timeout;
         this.ffprobe = ffprobe;
+    }
+
+    /** False once ffprobe could not be started. */
+    public boolean inspectionAvailable() {
+        return !inspectionFailed;
     }
 
     public Measurement probe(String url) throws InterruptedException {
@@ -123,10 +136,59 @@ public final class Prober {
         return new String(body, 0, Math.min(body.length, 16), StandardCharsets.UTF_8).replace("\uFEFF", "").startsWith("#EXTM3U");
     }
 
-    private static Measurement speed(SafeFetcher.Result result, int height) {
+    private Measurement speed(SafeFetcher.Result result, int declaredHeight) throws InterruptedException {
         if (result.body().length < 1024) return Measurement.fail("too_little_data");
         double kbps = result.body().length / 1024.0 / (result.millisTotal() / 1000.0);
-        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height);
+        var media = inspect(result.body());
+        int height = media.height() > 0 ? media.height() : declaredHeight;
+        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height, media.codec());
+    }
+
+    /**
+     * ffprobe only sees bytes that were already fetched through authorization: the protocol
+     * whitelist stops a crafted sample from making it open the network or local files.
+     */
+    private Media inspect(byte[] sample) throws InterruptedException {
+        Process process;
+        try {
+            process = new ProcessBuilder(ffprobe, "-v", "error", "-protocol_whitelist", "pipe",
+                    "-select_streams", "v:0", "-show_entries", "stream=codec_name,height",
+                    "-of", "default=nw=1", "pipe:0")
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        } catch (IOException e) {
+            inspectionFailed = true;
+            return Media.UNKNOWN;
+        }
+        inspectionFailed = false;
+        // written on another thread so that a stuck ffprobe cannot block past the timeout
+        Thread.ofVirtual().start(() -> {
+            try (var in = process.getOutputStream()) {
+                in.write(sample);
+            } catch (IOException ignored) {
+                // ffprobe stops reading once it has what it needs
+            }
+        });
+        try {
+            return read(process);
+        } catch (IOException e) {
+            return Media.UNKNOWN;
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    /** @return UNKNOWN unless the process ended successfully in time */
+    private Media read(Process process) throws IOException, InterruptedException {
+        if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS) || process.exitValue() != 0) {
+            return Media.UNKNOWN;
+        }
+        return parse(new String(process.getInputStream().readNBytes(4096), StandardCharsets.UTF_8));
+    }
+
+    private static Media parse(String output) {
+        var height = HEIGHT.matcher(output);
+        var codec = CODEC.matcher(output);
+        return new Media(height.find() ? Integer.parseInt(height.group(1)) : 0, codec.find() ? codec.group(1) : "");
     }
 
     private Measurement probeRtsp(String url) throws IOException, InterruptedException {
@@ -134,14 +196,16 @@ public final class Prober {
         long started = System.nanoTime();
         var process = new ProcessBuilder(ffprobe, "-v", "error", "-rtsp_transport", "tcp",
                 "-protocol_whitelist", "rtsp,rtp,tcp,udp", "-select_streams", "v:0",
-                "-show_entries", "stream=height", "-of", "csv=p=0", url)
+                "-show_entries", "stream=codec_name,height", "-of", "default=nw=1", url)
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
             if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) return Measurement.fail("timeout");
-            String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            if (process.exitValue() != 0 || !out.matches("(?s)\\d+.*")) return Measurement.fail("unreachable");
-            int height = Integer.parseInt(out.split("\\D+")[0]);
-            return new Measurement(true, "ok", 0, (System.nanoTime() - started) / 1_000_000, height);
+            var media = process.exitValue() == 0
+                    ? parse(new String(process.getInputStream().readNBytes(4096), StandardCharsets.UTF_8))
+                    : Media.UNKNOWN;
+            if (media.height() == 0) return Measurement.fail("unreachable");
+            return new Measurement(true, "ok", 0, (System.nanoTime() - started) / 1_000_000,
+                    media.height(), media.codec());
         } finally {
             process.destroyForcibly();
         }

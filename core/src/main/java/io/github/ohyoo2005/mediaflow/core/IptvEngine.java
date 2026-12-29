@@ -24,10 +24,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class IptvEngine {
 
     /** @param location an http(s) URL (itself authorized) or a local file path */
-    public record Source(String id, String location) {}
+    public record Source(String id, String location, String userAgent) {
+        public Source(String id, String location) {
+            this(id, location, "");
+        }
+    }
 
     public record Settings(int streamsPerChannel, int concurrency, int perHost, double minKilobytesPerSecond,
-                           Path dataDirectory) {}
+                           Path dataDirectory, Selection selection) {
+        public Settings(int streamsPerChannel, int concurrency, int perHost, double minKilobytesPerSecond,
+                        Path dataDirectory) {
+            this(streamsPerChannel, concurrency, perHost, minKilobytesPerSecond, dataDirectory, Selection.defaults());
+        }
+    }
 
     public record Stream(String channelId, String group, String name, String url) {}
 
@@ -71,6 +80,8 @@ public final class IptvEngine {
     public Report lastReport() { return lastReport; }
 
     public Progress progress() { return new Progress(done.get(), total); }
+
+    public boolean mediaInspectionAvailable() { return prober.inspectionAvailable(); }
 
     /** Re-checked on every read, so an expired or removed grant takes effect immediately. */
     public List<Stream> streams() {
@@ -169,7 +180,7 @@ public final class IptvEngine {
 
     private String read(Source source) throws IOException, InterruptedException {
         if (!isRemote(source)) return Files.readString(Path.of(source.location()), StandardCharsets.UTF_8);
-        var result = fetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30));
+        var result = fetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30), source.userAgent());
         if (result.truncated()) throw new IOException("source incomplete or too large");
         return new String(result.body(), StandardCharsets.UTF_8);
     }
@@ -180,11 +191,18 @@ public final class IptvEngine {
             throws IOException, InterruptedException {
         var results = new java.util.concurrent.ConcurrentHashMap<String, HealthStore.Health>();
         var failures = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
-        var global = new Semaphore(Math.max(1, settings.concurrency()));
+        var global = new Semaphore(Math.max(1, settings.concurrency()), true);
         var hosts = new java.util.concurrent.ConcurrentHashMap<String, Semaphore>();
         var tasks = new ArrayList<Callable<Void>>();
         total = candidates.size();
-        for (String url : candidates.keySet()) {
+        var selection = settings.selection();
+        var good = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>(); // per channel
+        // most promising first, so that quick mode can stop early
+        var order = candidates.keySet().stream()
+                .sorted(Comparator.<String, Boolean>comparing(u -> !selection.isPinned(u))
+                        .thenComparingDouble(u -> -health.expectation(u)))
+                .toList();
+        for (String url : order) {
             if (health.isFrozen(url)) {
                 failures.merge("frozen", 1, Integer::sum);
                 done.incrementAndGet();
@@ -192,18 +210,30 @@ public final class IptvEngine {
             }
             tasks.add(() -> {
                 var host = hosts.computeIfAbsent(java.net.URI.create(url).getHost(),
-                        h -> new Semaphore(Math.max(1, settings.perHost())));
+                        h -> new Semaphore(Math.max(1, settings.perHost()), true));
                 host.acquire();
                 try {
                     global.acquire();
                     try {
+                        var found = good.computeIfAbsent(candidates.get(url).id(), k -> new AtomicInteger());
+                        if (selection.mode() == Selection.Mode.QUICK
+                                && found.get() >= settings.streamsPerChannel()) {
+                            return null;
+                        }
                         var m = prober.probe(url);
                         var h = health.record(url, m);
                         outcomes.put(url, m.reason());
-                        if (!m.ok()) failures.merge(m.reason(), 1, Integer::sum);
-                        else if (m.kilobytesPerSecond() > 0 && m.kilobytesPerSecond() < settings.minKilobytesPerSecond())
-                            failures.merge("too_slow", 1, Integer::sum);
-                        else results.put(url, h);
+                        String unwanted = m.ok()
+                                ? selection.rejection(m, settings.minKilobytesPerSecond())
+                                : m.reason();
+                        if (unwanted == null) {
+                            results.put(url, h);
+                            found.incrementAndGet();
+                        } else {
+                            // an unwanted stream must not come back through the outage fallback
+                            outcomes.put(url, unwanted);
+                            failures.merge(unwanted, 1, Integer::sum);
+                        }
                     } finally {
                         global.release();
                         done.incrementAndGet();
@@ -228,11 +258,26 @@ public final class IptvEngine {
     }
 
     private List<Stream> rank(Map<String, ChannelCatalog.Channel> candidates, Map<String, HealthStore.Health> ok) {
-        Comparator<Map.Entry<String, HealthStore.Health>> order = Comparator
-                .<Map.Entry<String, HealthStore.Health>>comparingDouble(e -> -e.getValue().successRate())
-                .thenComparingInt(e -> -e.getValue().height())
-                .thenComparingDouble(e -> -e.getValue().kilobytesPerSecond())
-                .thenComparing(Map.Entry::getKey);
+        var selection = settings.selection();
+        var families = new java.util.HashMap<String, Integer>();
+        Comparator<Map.Entry<String, HealthStore.Health>> order =
+                Comparator.comparing(e -> !selection.isPinned(e.getKey()));
+        for (String key : selection.sortBy()) {
+            Comparator<Map.Entry<String, HealthStore.Health>> next = switch (key) {
+                case "success" -> Comparator.comparingDouble(e -> -e.getValue().successRate());
+                case "resolution" -> Comparator.comparingInt(e -> -e.getValue().height());
+                case "speed" -> Comparator.comparingDouble(e -> -e.getValue().kilobytesPerSecond());
+                case "delay" -> Comparator.comparingLong(e -> e.getValue().delayMillis() < 0
+                        ? Long.MAX_VALUE : e.getValue().delayMillis());
+                default -> {
+                    int wanted = key.equals("ipv6") ? 6 : 4;
+                    yield Comparator.comparing(
+                            e -> families.computeIfAbsent(e.getKey(), IptvEngine::addressFamily) != wanted);
+                }
+            };
+            order = order.thenComparing(next);
+        }
+        order = order.thenComparing(Map.Entry::getKey);
         var streams = new ArrayList<Stream>();
         for (var channel : catalog.all()) {
             ok.entrySet().stream()
@@ -242,6 +287,16 @@ public final class IptvEngine {
                     .forEach(e -> streams.add(new Stream(channel.id(), channel.group(), channel.name(), e.getKey())));
         }
         return List.copyOf(streams);
+    }
+
+    /** 4, 6 (IPv6 only) or 0 when the name cannot be resolved. */
+    private static int addressFamily(String url) {
+        try {
+            var addresses = java.net.InetAddress.getAllByName(java.net.URI.create(url).getHost());
+            return java.util.Arrays.stream(addresses).anyMatch(a -> a instanceof java.net.Inet4Address) ? 4 : 6;
+        } catch (java.net.UnknownHostException e) {
+            return 0;
+        }
     }
 
     private Path snapshotFile() { return settings.dataDirectory().resolve("snapshot.tsv"); }
