@@ -9,3 +9,7 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: {interval: weekly}
+    # The JDK stays on an LTS release; moving to the next LTS is a deliberate, manual change.
+    ignore:
+      - dependency-name: maven
+      - dependency-name: eclipse-temurin

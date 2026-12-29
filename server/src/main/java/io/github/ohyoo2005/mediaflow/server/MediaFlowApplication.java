@@ -5,6 +5,7 @@ import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.Prober;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
+import io.github.ohyoo2005.mediaflow.core.RunStore;
 import io.github.ohyoo2005.mediaflow.core.SafeFetcher;
 import java.io.IOException;
 import java.time.Clock;
@@ -65,6 +66,11 @@ public class MediaFlowApplication {
                 p.minKilobytesPerSecond(), p.dataDirectory());
         return new IptvEngine(policy, fetcher, new Prober(fetcher, p.probeTimeout(), p.ffprobe()),
                 catalog, sources, settings, clock);
+    }
+
+    @Bean
+    RunStore runStore(MediaFlowProperties p, Clock clock) {
+        return new RunStore(p.dataDirectory().resolve("history.db"), clock);
     }
 
     @Bean(destroyMethod = "close")

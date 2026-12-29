@@ -14,7 +14,7 @@ docker compose up -d --build
 | 路径 | 鉴权 |
 |---|---|
 | `GET /playlist.m3u`、`/playlist.txt`、`/epg.xml` | 配置了 `playlist-token` 时需 `?token=` |
-| `GET /api/v1/status`、`POST /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置时仅本机 |
+| `GET /api/v1/status`、`GET /api/v1/runs[/{id}]`、`POST`/`DELETE /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置时仅本机 |
 | `GET /actuator/health` | 无 |
 | `GET /actuator/prometheus`、`/actuator/info` | 同管理接口 |
 

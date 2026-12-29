@@ -1,7 +1,10 @@
 # 运维
 
 - 配置：`config/mediaflow.yml`，修改后重启。不要提交到 git。
-- 数据：`/app/data`（快照与健康记录），备份该目录即可；删除后下次刷新重建。
+- 定时：默认每 6 小时；可设 `refresh-cron: "0 0 4 * * *"`（六段，含秒）。单次上限 `refresh-timeout`。
+- 取消刷新：`curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
+- `historyAvailable=false`：历史库不可写或版本更新于程序，播放不受影响；检查磁盘与权限后重启。
+- 数据：`/app/data`（历史库、快照、健康记录、来源缓存），备份该目录即可；删除后下次刷新重建。
 - 手动刷新（宿主机，需配置 admin-token）：
   `curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
 - 指标：`mediaflow_streams_published`、`mediaflow_refresh_seconds{outcome}`、`mediaflow_candidates_rejected_total{reason}`。
