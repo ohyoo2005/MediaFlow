@@ -1,13 +1,10 @@
 package io.github.ohyoo2005.mediaflow.core;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,7 +28,7 @@ public final class HealthStore {
         this.file = file;
         this.clock = clock;
         if (!Files.exists(file)) return;
-        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+        for (String line : AtomicFiles.readLenient(file)) {
             String[] p = line.split("\t");
             if (p.length != 5) continue;
             try {
@@ -64,14 +61,13 @@ public final class HealthStore {
         });
     }
 
+    /** @param keep URLs to retain, or null to prune nothing */
     public synchronized void save(Set<String> keep) throws IOException {
-        entries.keySet().retainAll(keep);
-        var lines = new ArrayList<String>();
-        entries.forEach((url, h) -> lines.add(String.join("\t", url, h.history(),
-                Double.toString(h.kilobytesPerSecond()), Integer.toString(h.height()), Long.toString(h.frozenUntil()))));
-        Files.createDirectories(file.toAbsolutePath().getParent());
-        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.write(temp, lines, StandardCharsets.UTF_8);
-        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        if (keep != null) entries.keySet().retainAll(keep);
+        var text = new StringBuilder();
+        entries.forEach((url, h) -> text.append(String.join("\t", url, h.history(),
+                Double.toString(h.kilobytesPerSecond()), Integer.toString(h.height()),
+                Long.toString(h.frozenUntil()))).append('\n'));
+        AtomicFiles.write(file, text.toString());
     }
 }

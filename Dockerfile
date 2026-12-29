@@ -17,4 +17,4 @@ RUN useradd --system --uid 10001 mediaflow && mkdir data config && chown mediafl
 USER 10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD curl -fsS http://127.0.0.1:8080/actuator/health || exit 1
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-XX:+ExitOnOutOfMemoryError", "-jar", "mediaflow.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-XX:+ExitOnOutOfMemoryError", "-Dorg.sqlite.tmpdir=/app/data", "--enable-native-access=ALL-UNNAMED", "-jar", "mediaflow.jar"]
