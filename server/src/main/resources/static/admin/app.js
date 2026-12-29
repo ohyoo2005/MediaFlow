@@ -13,10 +13,11 @@ async function api(path, method = 'GET', body) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* error pages are not JSON */ }
   if (!response.ok) {
-    const error = new Error((data && data.error) || ({
+    // the server's own words only where no translation exists: they name the offending field
+    const error = new Error(({
       401: '令牌不正确', 403: '请先在配置文件设置 admin-token', 429: '失败次数过多，请一分钟后再试',
       409: '已有任务在运行或配置已被他人修改', 404: '没有正在运行的任务'
-    })[response.status] || '请求失败 ' + response.status);
+    })[response.status] || (data && data.error) || '请求失败 ' + response.status);
     error.status = response.status;
     throw error;
   }
