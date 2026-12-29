@@ -4,18 +4,23 @@ import io.github.ohyoo2005.mediaflow.core.Ids;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.Playlists;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
+import io.github.ohyoo2005.mediaflow.core.RunStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -30,7 +35,11 @@ public class IptvController {
 
     private final MediaFlowProperties properties;
 
-    IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties) {
+    private final RunStore store;
+
+    IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties,
+                   RunStore store) {
+        this.store = store;
         this.properties = properties;
         this.engine = engine;
         this.restreamer = restreamer;
@@ -57,17 +66,37 @@ public class IptvController {
     @GetMapping("/api/v1/status")
     Object status() {
         var status = new LinkedHashMap<String, Object>();
-        status.put("running", engine.isRunning());
+        status.put("running", jobs.refreshes().isRunning());
+        status.put("progress", engine.progress());
         status.put("streams", engine.streams().size());
+        status.put("historyAvailable", store.available());
         status.put("lastReport", engine.lastReport());
         return status;
     }
 
     @PostMapping("/api/v1/refresh")
-    ResponseEntity<Void> refresh() {
-        if (engine.isRunning()) return ResponseEntity.status(HttpStatus.CONFLICT).build();
-        Thread.ofVirtual().name("refresh").start(jobs::refresh);
-        return ResponseEntity.accepted().build();
+    ResponseEntity<Object> refresh() {
+        var id = jobs.refreshes().start("manual");
+        if (id.isEmpty()) return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        return ResponseEntity.accepted().body(Map.of("runId", id.getAsLong()));
+    }
+
+    @DeleteMapping("/api/v1/refresh")
+    ResponseEntity<Void> cancel() {
+        return jobs.refreshes().cancel()
+                ? ResponseEntity.accepted().build()
+                : ResponseEntity.notFound().build();
+    }
+
+    @GetMapping("/api/v1/runs")
+    ResponseEntity<List<RunStore.Run>> runs(@RequestParam(defaultValue = "20") int limit) {
+        if (limit < 1 || limit > 200) return ResponseEntity.badRequest().build();
+        return ResponseEntity.ok(store.recent(limit));
+    }
+
+    @GetMapping("/api/v1/runs/{id}")
+    ResponseEntity<RunStore.Run> run(@PathVariable long id) {
+        return ResponseEntity.of(store.find(id));
     }
 
     /** RTSP channels only; the key selects a published stream, never an arbitrary URL. */

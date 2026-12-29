@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.scheduling.support.CronExpression;
 import org.springframework.validation.annotation.Validated;
 
 @Validated
@@ -24,6 +25,8 @@ public record MediaFlowProperties(
         @DefaultValue("ffmpeg") @NotBlank String ffmpeg,
         @DefaultValue("ffprobe") @NotBlank String ffprobe,
         @DefaultValue("2") @Min(0) @Max(16) int maxRestreams,
+        @DefaultValue("-") String refreshCron,
+        @DefaultValue("30m") Duration refreshTimeout,
         @DefaultValue("") String publicUrl,
         @DefaultValue("") String adminToken,
         @DefaultValue("") String playlistToken,
@@ -36,6 +39,9 @@ public record MediaFlowProperties(
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);
         requireStrong("playlist-token", playlistToken);
+        if (!"-".equals(refreshCron) && !CronExpression.isValidExpression(refreshCron)) {
+            throw new IllegalArgumentException("mediaflow.refresh-cron is not a valid cron expression: " + refreshCron);
+        }
     }
 
     private static void requireStrong(String name, String token) {

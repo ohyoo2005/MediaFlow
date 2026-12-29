@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,6 +18,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** One refresh: load sources, filter by authorization, probe, rank, publish. */
 public final class IptvEngine {
@@ -34,6 +34,8 @@ public final class IptvEngine {
     public record Report(Instant finishedAt, int candidates, int published, Map<String, Integer> rejected,
                          List<String> sourceErrors, boolean keptPrevious) {}
 
+    public record Progress(int done, int total) {}
+
     private static final java.util.Set<String> TRANSIENT =
             java.util.Set.of("unreachable", "timeout", "too_little_data", "ok");
 
@@ -48,6 +50,8 @@ public final class IptvEngine {
     private final AtomicBoolean running = new AtomicBoolean();
     private volatile List<Stream> snapshot = List.of();
     private volatile Report lastReport;
+    private final AtomicInteger done = new AtomicInteger();
+    private volatile int total;
 
     public IptvEngine(AuthorizationPolicy policy, SafeFetcher fetcher, Prober prober, ChannelCatalog catalog,
                       List<Source> sources, Settings settings, Clock clock) throws IOException {
@@ -66,6 +70,8 @@ public final class IptvEngine {
 
     public Report lastReport() { return lastReport; }
 
+    public Progress progress() { return new Progress(done.get(), total); }
+
     /** Re-checked on every read, so an expired or removed grant takes effect immediately. */
     public List<Stream> streams() {
         return snapshot.stream().filter(s -> policy.check(s.url()).allowed()).toList();
@@ -75,20 +81,25 @@ public final class IptvEngine {
     public Report refresh() throws IOException, InterruptedException {
         if (!running.compareAndSet(false, true)) return null;
         try {
+            done.set(0);
+            total = 0;
+            boolean incomplete = false;
             var rejected = new TreeMap<String, Integer>();
             var errors = new ArrayList<String>();
             var candidates = new LinkedHashMap<String, ChannelCatalog.Channel>();
             for (Source source : sources) {
-                try {
-                    for (Entry entry : SourceParser.parse(load(source), source.id())) {
-                        var channel = catalog.match(entry.name());
-                        if (channel.isEmpty()) continue;
-                        var decision = policy.check(entry.url());
-                        if (!decision.allowed()) rejected.merge(decision.reason(), 1, Integer::sum);
-                        else candidates.putIfAbsent(entry.url(), channel.get());
-                    }
-                } catch (IOException e) {
-                    errors.add(source.id() + ": " + e.getClass().getSimpleName() + " " + e.getMessage());
+                Loaded loaded = load(source);
+                if (loaded.error() != null) errors.add(source.id() + ": " + loaded.error());
+                if (loaded.entries() == null) {
+                    incomplete = true;
+                    continue;
+                }
+                for (Entry entry : loaded.entries()) {
+                    var channel = catalog.match(entry.name());
+                    if (channel.isEmpty()) continue;
+                    var decision = policy.check(entry.url());
+                    if (!decision.allowed()) rejected.merge(decision.reason(), 1, Integer::sum);
+                    else candidates.putIfAbsent(entry.url(), channel.get());
                 }
             }
             var outcomes = new java.util.concurrent.ConcurrentHashMap<String, String>();
@@ -101,9 +112,11 @@ public final class IptvEngine {
                     .toList();
             boolean outage = next.isEmpty() && (!errors.isEmpty() || !candidates.isEmpty());
             boolean keep = outage && !survivors.isEmpty();
-            snapshot = keep ? survivors : next;
+            if (Thread.interrupted()) throw new InterruptedException();
+            var published = keep ? survivors : next;
+            snapshot = published;
             saveSnapshot();
-            health.save(candidates.keySet());
+            health.save(incomplete ? null : candidates.keySet());
             lastReport = new Report(clock.instant(), candidates.size(), streams().size(), rejected, errors, keep);
             return lastReport;
         } finally {
@@ -111,10 +124,51 @@ public final class IptvEngine {
         }
     }
 
-    private String load(Source source) throws IOException, InterruptedException {
-        if (!source.location().matches("(?i)^https?://.*")) {
-            return Files.readString(Path.of(source.location()), StandardCharsets.UTF_8);
+    /** @param entries null when neither the source nor a cached copy is usable */
+    private record Loaded(List<Entry> entries, String error) {}
+
+    /** Falls back to the last content that had entries; every entry is still authorized and probed. */
+    private Loaded load(Source source) throws InterruptedException {
+        Path cache = settings.dataDirectory().resolve("source-cache").resolve(Ids.of(source.id()));
+        String error;
+        try {
+            // a location that is no longer granted must not be served from cache either
+            if (isRemote(source) && !policy.check(source.location()).allowed()) {
+                return new Loaded(List.of(), policy.check(source.location()).reason());
+            }
+            String content = read(source);
+            var entries = SourceParser.parse(content, source.id());
+            if (!entries.isEmpty()) {
+                try {
+                    AtomicFiles.write(cache, content);
+                } catch (IOException e) {
+                    return new Loaded(entries, "cache not written: " + e.getClass().getSimpleName());
+                }
+                return new Loaded(entries, null);
+            }
+            error = "no entries";
+        } catch (SafeFetcher.Denied e) {
+            return new Loaded(List.of(), e.getMessage());
+        } catch (IOException e) {
+            error = e.getClass().getSimpleName() + " " + e.getMessage();
         }
+        try {
+            if (Files.exists(cache)) {
+                var entries = SourceParser.parse(String.join("\n", AtomicFiles.readLenient(cache)), source.id());
+                return new Loaded(entries, error + " (using cached copy)");
+            }
+        } catch (IOException e) {
+            error = error + " (cache unreadable)";
+        }
+        return new Loaded(null, error);
+    }
+
+    private static boolean isRemote(Source source) {
+        return source.location().matches("(?i)^https?://.*");
+    }
+
+    private String read(Source source) throws IOException, InterruptedException {
+        if (!isRemote(source)) return Files.readString(Path.of(source.location()), StandardCharsets.UTF_8);
         var result = fetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30));
         if (result.truncated()) throw new IOException("source incomplete or too large");
         return new String(result.body(), StandardCharsets.UTF_8);
@@ -129,9 +183,11 @@ public final class IptvEngine {
         var global = new Semaphore(Math.max(1, settings.concurrency()));
         var hosts = new java.util.concurrent.ConcurrentHashMap<String, Semaphore>();
         var tasks = new ArrayList<Callable<Void>>();
+        total = candidates.size();
         for (String url : candidates.keySet()) {
             if (health.isFrozen(url)) {
                 failures.merge("frozen", 1, Integer::sum);
+                done.incrementAndGet();
                 continue;
             }
             tasks.add(() -> {
@@ -150,6 +206,7 @@ public final class IptvEngine {
                         else results.put(url, h);
                     } finally {
                         global.release();
+                        done.incrementAndGet();
                     }
                 } finally {
                     host.release();
@@ -190,18 +247,15 @@ public final class IptvEngine {
     private Path snapshotFile() { return settings.dataDirectory().resolve("snapshot.tsv"); }
 
     private void saveSnapshot() throws IOException {
-        Files.createDirectories(settings.dataDirectory());
-        var lines = snapshot.stream().map(s -> s.name() + "\t" + s.url()).toList();
-        Path temp = settings.dataDirectory().resolve("snapshot.tmp");
-        Files.write(temp, lines, StandardCharsets.UTF_8);
-        Files.move(temp, snapshotFile(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        var text = new StringBuilder();
+        snapshot.forEach(stream -> text.append(stream.name()).append('\t').append(stream.url()).append('\n'));
+        AtomicFiles.write(snapshotFile(), text.toString());
     }
-
     private void loadSnapshot() throws IOException {
         if (!Files.exists(snapshotFile())) return;
         var seen = new HashSet<String>();
         var loaded = new ArrayList<Stream>();
-        for (String line : Files.readAllLines(snapshotFile(), StandardCharsets.UTF_8)) {
+        for (String line : AtomicFiles.readLenient(snapshotFile())) {
             String[] p = line.split("\t");
             if (p.length != 2 || !seen.add(p[1])) continue;
             catalog.match(p[0]).ifPresent(c -> loaded.add(new Stream(c.id(), c.group(), c.name(), p[1])));
