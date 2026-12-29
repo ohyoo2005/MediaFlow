@@ -26,4 +26,13 @@ class StartupFailureTest {
         for (Throwable t = failure; t != null; t = t.getCause()) messages.append(t.getMessage()).append('\n');
         assertTrue(messages.toString().contains("mediaflow.template-file"), messages.toString());
     }
+
+    @Test
+    void p7_unknownSortKeyStopsStartupAndNamesTheSetting() {
+        var failure = assertThrows(Exception.class, () -> SpringApplication.run(MediaFlowApplication.class,
+                "--server.port=0", "--mediaflow.data-directory=target/p7", "--mediaflow.sort-by=beauty").close());
+        var messages = new StringBuilder();
+        for (Throwable t = failure; t != null; t = t.getCause()) messages.append(t.getMessage()).append('\n');
+        assertTrue(messages.toString().contains("mediaflow.sort-by"), messages.toString());
+    }
 }

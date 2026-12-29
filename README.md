@@ -11,7 +11,7 @@ Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址
 mkdir -p config && cp mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 java -jar mediaflow.jar
 ```
-`config/` 与 `data/` 相对**当前目录**，请固定在同一目录启动。只有 RTSP 源需要另装 ffmpeg/ffprobe。
+`config/` 与 `data/` 相对**当前目录**，请固定在同一目录启动。RTSP 源需要 ffmpeg/ffprobe；HTTP 流的分辨率与编码过滤需要 ffprobe（缺少时照常发布，状态里 `mediaInspection=false`）。Docker 镜像已内置。
 
 ### Docker
 ```bash

@@ -70,6 +70,7 @@ public class IptvController {
         status.put("progress", engine.progress());
         status.put("streams", engine.streams().size());
         status.put("historyAvailable", store.available());
+        status.put("mediaInspection", engine.mediaInspectionAvailable());
         status.put("lastReport", engine.lastReport());
         return status;
     }

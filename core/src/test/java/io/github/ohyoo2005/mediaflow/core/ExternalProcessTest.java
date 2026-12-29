@@ -39,7 +39,7 @@ class ExternalProcessTest {
     @Test
     void probesRtspWithHardTimeout() throws Exception {
         try (var fetcher = fetcher()) {
-            var good = new Prober(fetcher, Duration.ofSeconds(5), script("ok", "echo 1080"));
+            var good = new Prober(fetcher, Duration.ofSeconds(5), script("ok", "echo codec_name=h264; echo height=1080"));
             assertEquals(1080, good.probe("rtsp://127.0.0.1/cam").height());
             var bad = new Prober(fetcher, Duration.ofSeconds(5), script("bad", "exit 1"));
             assertEquals("unreachable", bad.probe("rtsp://127.0.0.1/cam").reason());

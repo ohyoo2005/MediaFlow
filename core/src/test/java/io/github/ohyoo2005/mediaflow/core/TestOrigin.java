@@ -17,6 +17,7 @@ final class TestOrigin implements AutoCloseable {
 
     final Map<String, byte[]> pages = new ConcurrentHashMap<>();
     volatile boolean stall;
+    final Map<String, String> agents = new ConcurrentHashMap<>(); // path -> last User-Agent
     private final HttpServer server;
     private final SafeFetcher fetcher;
     private final AuthorizationPolicy policy = new AuthorizationPolicy(
@@ -29,6 +30,7 @@ final class TestOrigin implements AutoCloseable {
         server.createContext("/", exchange -> {
             try {
                 if (stall) Thread.sleep(60_000);
+                agents.put(exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("User-Agent"));
                 byte[] body = pages.get(exchange.getRequestURI().getPath());
                 if (body == null) {
                     exchange.sendResponseHeaders(404, -1);
@@ -62,6 +64,13 @@ final class TestOrigin implements AutoCloseable {
         return new IptvEngine(policy, fetcher, new Prober(fetcher, Duration.ofSeconds(20), "ffprobe"),
                 new ChannelCatalog(Map.of("g", List.of("Demo")), Map.of()), sources,
                 new IptvEngine.Settings(5, 4, 4, 1, data), Clock.systemDefaultZone());
+    }
+
+    IptvEngine engine(Path data, String ffprobe, Selection selection, IptvEngine.Source... sources) throws IOException {
+        return new IptvEngine(policy, fetcher, new Prober(fetcher, Duration.ofSeconds(3), ffprobe),
+                new ChannelCatalog(Map.of("g", List.of("Demo")), Map.of()), List.of(sources),
+                new IptvEngine.Settings(selection.mode() == Selection.Mode.QUICK ? 1 : 5, 1, 1, 1, data, selection),
+                Clock.systemDefaultZone());
     }
 
     @Override
