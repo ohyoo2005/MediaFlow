@@ -40,7 +40,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # the browser test needs a release that Playwright supports
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -53,8 +54,16 @@ jobs:
         with:
           name: jar
           path: dist
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.13'
+      - name: Install a browser for the settings page test
+        if: runner.os == 'Linux'
+        run: pip install playwright==1.56.0 && python -m playwright install --with-deps chromium
       - name: Run the jar end to end
-        run: python ci/smoke_jar.py dist/mediaflow.jar
+        shell: bash
+        run: python ci/smoke_jar.py dist/mediaflow.jar ${{ runner.os == 'Linux' && '--ui' || '' }}
 
   image:
     needs: verify

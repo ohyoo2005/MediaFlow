@@ -1,15 +1,17 @@
-"""End-to-end check of `java -jar`: python ci/smoke_jar.py path/to/mediaflow.jar"""
-import http.server, json, pathlib, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+"""End-to-end check of `java -jar`: python ci/smoke_jar.py path/to/mediaflow.jar [--ui]"""
+import http.server, json, pathlib, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 jar = str(pathlib.Path(sys.argv[1]).resolve())
 APP = "http://127.0.0.1:18080"
+TOKEN = "smoke-admin-token-0001"
 
 
 class Origin(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         port = self.server.server_address[1]
         body = {"/a.ts": bytes(200_000),
-                "/list": f"Door Camera HD,http://127.0.0.1:{port}/a.ts\n".encode()}.get(self.path)
+                "/list": f"Door Camera HD,http://127.0.0.1:{port}/a.ts\n".encode(),
+                "/list2": f"Kitchen,http://localhost:{port}/a.ts\n".encode()}.get(self.path)
         self.send_response(200 if body else 404)
         self.send_header("Content-Length", str(len(body or b"")))
         self.end_headers()
@@ -19,10 +21,30 @@ class Origin(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def call(path, method="GET"):
-    request = urllib.request.Request(APP + path, method=method)
+def call(path, method="GET", token=TOKEN, body=None):
+    request = urllib.request.Request(APP + path, method=method,
+                                     data=None if body is None else json.dumps(body).encode())
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    if body is not None:
+        request.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(request, timeout=5) as response:
         return response.read().decode()
+
+
+def status_of(*args, **kwargs):
+    try:
+        call(*args, **kwargs)
+        return 200
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
+def change(**lists):
+    """Replaces the given lists of the managed configuration."""
+    current = json.loads(call("/api/v1/config"))
+    body = {key: lists.get(key, current[key]) for key in ("revision", "grants", "sources", "channels")}
+    return json.loads(call("/api/v1/config", "PUT", body=body))
 
 
 def wait_for(check, log, what):
@@ -61,6 +83,9 @@ try:
     wait_for(lambda: json.loads(call("/api/v1/runs")), log, "startup run")
     assert call("/playlist.m3u").strip() == "#EXTM3U"
     assert json.loads(call("/api/v1/status"))["historyAvailable"] is True
+    # A1: without a configured token the settings cannot be read or changed
+    assert status_of("/api/v1/config", token=None) == 403
+    assert "<title>MediaFlow" in call("/admin/index.html", token=None)
     stop(app)
 
     # J3: configuration from the working directory, template and alias files, real refresh
@@ -69,6 +94,7 @@ try:
     (work / "config" / "template.txt").write_text("Home,#genre#\nDoor\n", encoding="utf-8")
     (work / "config" / "alias.txt").write_text("Door,re:(?i)^door.*\n", encoding="utf-8")
     (work / "config" / "mediaflow.yml").write_text(f"""mediaflow:
+  admin-token: {TOKEN}
   template-file: config/template.txt
   alias-file: config/alias.txt
   grants:
@@ -88,11 +114,36 @@ try:
     assert [r["status"] for r in json.loads(call("/api/v1/runs?limit=1"))] == ["SUCCESS"], call("/api/v1/runs")
     assert "restricted method" not in log.read_text(errors="replace"), log.read_text(errors="replace")
 
+    # settings added through the API take effect without a restart, and survive one
+    change(grants=[{"id": "kitchen", "host": "localhost", "basis": "smoke test", "lan": True}],
+           sources=[{"id": "kitchen", "location": f"http://localhost:{port}/list2"}],
+           channels=[{"group": "Home", "name": "Kitchen"}])
+    assert status_of("/api/v1/config", "PUT", body={"revision": 0, "grants": [], "sources": [],
+                                                    "channels": []}) == 409
+    call("/api/v1/refresh", "POST")
+    wait_for(lambda: "//localhost:" in call("/playlist.m3u"), log, "stream added through the API")
+    stop(app)
+    app, log = start(work, "restarted.log", "--server.port=18080")
+    running.append(app)
+    wait_for(lambda: "//localhost:" in call("/playlist.m3u"), log, "managed stream after restart")
+    if "--ui" in sys.argv:
+        import ui_test
+        ui_test.run(APP, TOKEN)
+    change(grants=[])  # A6: revocation is immediate
+    assert "//localhost:" not in call("/playlist.m3u"), call("/playlist.m3u")
+    assert "+kitchen" in call("/api/v1/audit") and "-kitchen" in call("/api/v1/audit")
+
     # J1: a second instance must not share the data directory
     second, second_log = start(work, "second.log", "--server.port=18081")
     running.append(second)
     assert second.wait(90) != 0
     assert "already in use" in second_log.read_text(errors="replace"), second_log.read_text(errors="replace")
+    # A8: guessing is throttled (last, because it locks this address out for a minute)
+    # earlier wrong attempts (the browser test makes one) count towards the same limit
+    answers = [status_of("/api/v1/status", token="wrong-token-000000") for _ in range(11)]
+    assert answers[-1] == 429 and set(answers) == {401, 429} and answers.index(429) <= 10, answers
+    assert answers == sorted(answers), answers
+    assert status_of("/api/v1/status") == 429, "a blocked address stays blocked"
     print("jar smoke test passed")
 finally:
     for process in running:

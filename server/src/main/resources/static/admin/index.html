@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MediaFlow 管理</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <h1>MediaFlow 管理</h1>
+  <p id="message" role="status"></p>
+
+  <form id="login">
+    <label>管理令牌 <input id="token" type="password" autocomplete="current-password" required></label>
+    <button>进入</button>
+  </form>
+
+  <main id="app" hidden>
+    <section>
+      <h2>状态</h2>
+      <p id="status"></p>
+      <button id="refresh" type="button">立即刷新</button>
+      <button id="cancel" type="button">取消刷新</button>
+      <button id="logout" type="button">退出</button>
+    </section>
+
+    <section>
+      <h2>授权</h2>
+      <p class="hint">只有授权清单内的地址才会被抓取和发布。请写明真实依据，软件无法替你核实。</p>
+      <table id="grants"></table>
+      <form id="add-grant" class="add">
+        <input name="id" placeholder="id" required>
+        <input name="host" placeholder="主机名或 IP" required>
+        <input name="pathPrefix" placeholder="路径前缀（可空）">
+        <input name="basis" placeholder="授权依据" required>
+        <label>有效期至 <input name="validUntil" type="date"></label>
+        <label><input name="lan" type="checkbox"> 家庭内网</label>
+        <button>添加</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>来源</h2>
+      <table id="sources"></table>
+      <form id="add-source" class="add">
+        <input name="id" placeholder="id" required>
+        <input name="location" type="url" placeholder="http(s) 列表地址" required>
+        <input name="userAgent" placeholder="User-Agent（可空）">
+        <button>添加</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>频道</h2>
+      <table id="channels"></table>
+      <form id="add-channel" class="add">
+        <input name="group" placeholder="分组" required>
+        <input name="name" placeholder="频道名" required>
+        <input name="aliases" placeholder="别名，逗号分隔">
+        <button>添加</button>
+      </form>
+    </section>
+
+    <p class="save">
+      <button id="save" type="button">保存修改</button>
+      <button id="reload" type="button">放弃修改</button>
+      <span id="file-note" class="hint"></span>
+    </p>
+
+    <section><h2>未匹配的名称</h2><table id="unmatched"></table></section>
+    <section><h2>最近任务</h2><table id="runs"></table></section>
+    <section><h2>审计</h2><table id="audit"></table></section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
