@@ -4,7 +4,9 @@ import io.github.ohyoo2005.mediaflow.core.AuthorizationPolicy;
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.ChannelFiles;
 import io.github.ohyoo2005.mediaflow.core.DataDirectoryLock;
+import io.github.ohyoo2005.mediaflow.core.GuideStore;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.Prober;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
 import io.github.ohyoo2005.mediaflow.core.RunStore;
@@ -84,6 +86,16 @@ public class MediaFlowApplication {
                 p.minKilobytesPerSecond(), p.dataDirectory(), p.selection());
         return new IptvEngine(policy, fetcher, new Prober(fetcher, p.probeTimeout(), p.ffprobe()),
                 catalog, sources, settings, clock);
+    }
+
+    @Bean
+    LogoLibrary logos(MediaFlowProperties p) {
+        return new LogoLibrary(p.logoDirectory().isEmpty() ? null : Path.of(p.logoDirectory()));
+    }
+
+    @Bean
+    GuideStore guideStore(DataDirectoryLock lock, MediaFlowProperties p) {
+        return new GuideStore(p.dataDirectory().resolve("epg.xml"));
     }
 
     @Bean

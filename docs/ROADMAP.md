@@ -6,7 +6,7 @@
 | M2 持久化与任务 | [规格](specs/M2-jobs-and-persistence.md)：任务历史、进度、取消、超时、cron、故障降级 | 完成 |
 | M3 直接运行与匹配 | [规格](specs/M3-jar-and-matching.md)：可执行 jar、数据目录锁、模板/别名文件、占位循环过滤 | 完成 |
 | M4 探测与排序 | [规格](specs/M4-probing-and-ranking.md)：分辨率与编码、按分辨率限速、排序可配、quick/full、IPv4/IPv6 排序、置顶、来源 UA | 完成 |
-| M5 输出 | 台标、tvg-id、EPG gzip 与时移、未匹配频道报告 | 计划 |
+| M5 输出 | [规格](specs/M5-outputs.md)：台标、tvg-id、节目单容错/gzip/时移、未匹配报告、按地址族过滤 | 完成 |
 | M6 管理界面 | 授权/来源/频道管理 API（OpenAPI）与 Web 界面、审计日志 | 计划 |
 | M7 播放链路 | 推流稳定性、可选转码、RTMP | 计划 |
 
