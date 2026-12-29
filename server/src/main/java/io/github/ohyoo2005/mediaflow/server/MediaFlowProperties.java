@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -34,13 +35,24 @@ public record MediaFlowProperties(
         @DefaultValue List<String> blockedKeywords,
         @DefaultValue @Valid List<SourceConfig> sources,
         @DefaultValue @Valid List<GroupConfig> channels,
-        @DefaultValue List<String> epgSources) {
+        @DefaultValue List<String> epgSources,
+        @DefaultValue("") String templateFile,
+        @DefaultValue("") String aliasFile) {
 
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);
         requireStrong("playlist-token", playlistToken);
+        requireFile("template-file", templateFile);
+        requireFile("alias-file", aliasFile);
         if (!"-".equals(refreshCron) && !CronExpression.isValidExpression(refreshCron)) {
             throw new IllegalArgumentException("mediaflow.refresh-cron is not a valid cron expression: " + refreshCron);
+        }
+    }
+
+    private static void requireFile(String name, String location) {
+        if (location != null && !location.isEmpty() && !Files.isReadable(Path.of(location))) {
+            throw new IllegalArgumentException("mediaflow." + name + " cannot be read: "
+                    + Path.of(location).toAbsolutePath());
         }
     }
 
