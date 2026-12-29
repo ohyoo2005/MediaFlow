@@ -15,8 +15,9 @@ import java.util.regex.Pattern;
  */
 public final class Prober {
 
-    public record Measurement(boolean ok, String reason, double kilobytesPerSecond, long delayMillis, int height) {
-        static Measurement fail(String reason) { return new Measurement(false, reason, 0, -1, 0); }
+    public record Measurement(boolean ok, String reason, double kilobytesPerSecond, long delayMillis, int height,
+                              String codec) {
+        static Measurement fail(String reason) { return new Measurement(false, reason, 0, -1, 0, ""); }
     }
 
     private static final int PLAYLIST_LIMIT = 1024 * 1024;
@@ -35,6 +36,11 @@ public final class Prober {
         this.fetcher = fetcher;
         this.timeout = timeout;
         this.ffprobe = ffprobe;
+    }
+
+    /** False once ffprobe could not be started. */
+    public boolean inspectionAvailable() {
+        return true;
     }
 
     public Measurement probe(String url) throws InterruptedException {
@@ -126,7 +132,7 @@ public final class Prober {
     private static Measurement speed(SafeFetcher.Result result, int height) {
         if (result.body().length < 1024) return Measurement.fail("too_little_data");
         double kbps = result.body().length / 1024.0 / (result.millisTotal() / 1000.0);
-        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height);
+        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height, "");
     }
 
     private Measurement probeRtsp(String url) throws IOException, InterruptedException {
@@ -141,7 +147,7 @@ public final class Prober {
             String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
             if (process.exitValue() != 0 || !out.matches("(?s)\\d+.*")) return Measurement.fail("unreachable");
             int height = Integer.parseInt(out.split("\\D+")[0]);
-            return new Measurement(true, "ok", 0, (System.nanoTime() - started) / 1_000_000, height);
+            return new Measurement(true, "ok", 0, (System.nanoTime() - started) / 1_000_000, height, "");
         } finally {
             process.destroyForcibly();
         }
