@@ -19,6 +19,11 @@ public final class Playlists {
         return out.toString();
     }
 
+    public static String m3u(List<IptvEngine.Stream> streams, String epgUrl, Function<IptvEngine.Stream, String> url,
+                             Function<IptvEngine.Stream, String> logo) {
+        return m3u(streams, epgUrl, url);
+    }
+
     public static String txt(List<IptvEngine.Stream> streams, Function<IptvEngine.Stream, String> url) {
         var out = new StringBuilder();
         String group = null;

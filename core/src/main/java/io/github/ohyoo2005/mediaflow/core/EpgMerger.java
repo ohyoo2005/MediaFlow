@@ -19,6 +19,14 @@ public final class EpgMerger {
 
     private EpgMerger() {}
 
+    /** @param xml null when nothing usable was found */
+    public record Merged(String xml, int brokenDocuments) {}
+
+    public static Merged merge(List<byte[]> documents, ChannelCatalog catalog, java.time.Duration shift)
+            throws Exception {
+        return new Merged(merge(documents, catalog), 0);
+    }
+
     public static String merge(List<byte[]> documents, ChannelCatalog catalog) throws Exception {
         var channels = new StringBuilder();
         var programmes = new StringBuilder();

@@ -41,11 +41,24 @@ class ServerIntegrationTest {
             exchange.getResponseBody().write(body);
             exchange.close();
         });
+        origin.createContext("/guide.xml", exchange -> {
+            byte[] body = ("<tv><channel id=\"1\"><display-name>Demo</display-name></channel>"
+                    + "<programme channel=\"1\" start=\"20261229080000 +0800\"><title>News</title></programme></tv>")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         origin.start();
         Path dir = Files.createTempDirectory("mediaflow-test");
+        Path logos = Files.createDirectory(dir.resolve("logos"));
+        Files.writeString(logos.resolve("Demo.png"), "png");
+        registry.add("mediaflow.logo-directory", logos::toString);
+        registry.add("mediaflow.epg-sources[0]",
+                () -> "http://127.0.0.1:" + origin.getAddress().getPort() + "/guide.xml");
         Path list = dir.resolve("list.txt");
         Files.writeString(list, "Demo,http://127.0.0.1:" + origin.getAddress().getPort() + "/live.ts\n"
-                + "Demo,http://ungranted.invalid/live.ts\n");
+                + "Demo,http://ungranted.invalid/live.ts\nStranger,http://ungranted.invalid/s.ts\n");
         registry.add("mediaflow.data-directory", () -> dir.resolve("data").toString());
         registry.add("mediaflow.refresh-initial-delay", () -> "PT1H");
         registry.add("mediaflow.min-kilobytes-per-second", () -> "1");
@@ -119,5 +132,29 @@ class ServerIntegrationTest {
         assertTrue(status.contains("\"historyAvailable\":true"), status);
         assertTrue(status.contains("\"progress\""), status);
         assertTrue(status.contains("\"mediaInspection\""), status);
+    }
+
+    @Test
+    void servesGuideLogosAndReports() throws Exception {
+        String token = "?token=" + PLAYLIST;
+        send("POST", "/api/v1/refresh", ADMIN);
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (send("GET", "/epg.xml" + token, null).statusCode() != 200 && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+        }
+        assertTrue(send("GET", "/epg.xml" + token, null).body().contains("News"));
+        assertEquals(200, send("GET", "/epg.xml.gz" + token, null).statusCode());
+        assertEquals(401, send("GET", "/epg.xml.gz", null).statusCode());
+
+        String playlist = send("GET", "/playlist.m3u" + token, null).body();
+        assertTrue(playlist.contains("/logos/"), playlist);
+        String logo = playlist.replaceAll("(?s).*tvg-logo=\"[^\"]*(/logos/[^\"]*)\".*", "$1");
+        assertEquals(200, send("GET", logo, null).statusCode());
+        assertEquals(401, send("GET", logo.replaceAll("\\?.*", ""), null).statusCode());
+        assertEquals(404, send("GET", "/logos/unknown" + token, null).statusCode());
+
+        assertEquals(400, send("GET", "/playlist.m3u" + token + "&ip=5", null).statusCode());
+        assertEquals(401, send("GET", "/api/v1/unmatched", null).statusCode());
+        assertTrue(send("GET", "/api/v1/unmatched", ADMIN).body().contains("Stranger"));
     }
 }
