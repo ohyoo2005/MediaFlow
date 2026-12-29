@@ -53,6 +53,7 @@ class ExternalProcessTest {
         String ffmpeg = script("ffmpeg", "exec sleep 30");
         try (var fetcher = fetcher();
              var restreamer = new Restreamer(fetcher, ffmpeg, dir.resolve("hls"), 1, Clock.systemUTC())) {
+            assertThrows(SafeFetcher.Denied.class, () -> restreamer.open("../escape", "rtsp://127.0.0.1/cam"));
             Path first = restreamer.open("a", "rtsp://127.0.0.1/cam");
             assertNotNull(first);
             assertNull(restreamer.open("b", "rtsp://127.0.0.1/cam2"));

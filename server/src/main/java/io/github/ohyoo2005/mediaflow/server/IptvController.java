@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
@@ -20,6 +21,8 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 public class IptvController {
+
+    private static final Pattern SEGMENT = Pattern.compile("index(\\d{1,9})\\.ts");
 
     private final IptvEngine engine;
     private final Restreamer restreamer;
@@ -72,15 +75,18 @@ public class IptvController {
     ResponseEntity<Resource> hls(@PathVariable String key, @PathVariable String file)
             throws IOException, InterruptedException {
         var stream = engine.streams().stream().filter(s -> key(s).equals(key)).findFirst();
-        if (stream.isEmpty() || !file.matches("index\\.m3u8|index\\d+\\.ts")) {
+        var segment = SEGMENT.matcher(file);
+        boolean playlist = file.equals("index.m3u8");
+        if (stream.isEmpty() || !(playlist || segment.matches())) {
             return ResponseEntity.notFound().build();
         }
-        var directory = restreamer.open(key, stream.get().url());
+        // nothing from the request reaches the file system: both names are rebuilt on the server
+        var directory = restreamer.open(key(stream.get()), stream.get().url());
         if (directory == null) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        var path = directory.resolve(file);
+        var path = directory.resolve(playlist ? "index.m3u8" : "index" + Integer.parseInt(segment.group(1)) + ".ts");
         for (int i = 0; i < 100 && !Files.exists(path); i++) Thread.sleep(100);
         if (!Files.exists(path)) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        String type = file.endsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl";
+        String type = !playlist ? "video/mp2t" : "application/vnd.apple.mpegurl";
         return ResponseEntity.ok().header("Content-Type", type).header("Cache-Control", "no-cache")
                 .body(new FileSystemResource(path));
     }

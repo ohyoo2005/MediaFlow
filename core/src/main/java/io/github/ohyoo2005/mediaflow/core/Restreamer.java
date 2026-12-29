@@ -45,7 +45,10 @@ public final class Restreamer implements AutoCloseable {
         if (session != null) stop(key);
         if (sessions.size() >= maxSessions) return null;
         session = new Session();
-        session.directory = Files.createDirectories(root.resolve(key));
+        Path base = root.toAbsolutePath().normalize();
+        Path directory = base.resolve(key).normalize();
+        if (!directory.startsWith(base) || directory.equals(base)) throw new SafeFetcher.Denied("invalid_key");
+        session.directory = Files.createDirectories(directory);
         session.lastAccess = clock.millis();
         session.process = new ProcessBuilder(ffmpeg, "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp",
                 "-protocol_whitelist", "rtsp,rtp,tcp,udp", "-i", url,
