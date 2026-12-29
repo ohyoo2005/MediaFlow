@@ -16,4 +16,14 @@ class StartupFailureTest {
         for (Throwable t = failure; t != null; t = t.getCause()) messages.append(t.getMessage()).append('\n');
         assertTrue(messages.toString().contains("mediaflow.refresh-cron"), messages.toString());
     }
+
+    @Test
+    void j4_missingTemplateFileStopsStartupAndNamesTheSetting() {
+        var failure = assertThrows(Exception.class, () -> SpringApplication.run(MediaFlowApplication.class,
+                "--server.port=0", "--mediaflow.data-directory=target/j4",
+                "--mediaflow.template-file=no-such-file.txt").close());
+        var messages = new StringBuilder();
+        for (Throwable t = failure; t != null; t = t.getCause()) messages.append(t.getMessage()).append('\n');
+        assertTrue(messages.toString().contains("mediaflow.template-file"), messages.toString());
+    }
 }

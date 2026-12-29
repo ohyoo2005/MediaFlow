@@ -15,6 +15,9 @@ mediaflow:
   #    path-prefix: /public
   #    basis: "publisher terms allow third-party players, checked on <date>"
   #    valid-until: 2027-12-31
+  # Plain-text lists, relative to the working directory:
+  # template-file: config/template.txt   # "group,#genre#" then one channel per line
+  # alias-file: config/alias.txt         # "name,alias,re:pattern"
   sources:
   #  - id: mine
   #    location: config/sources.m3u

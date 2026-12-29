@@ -2,12 +2,15 @@ package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.AuthorizationPolicy;
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
+import io.github.ohyoo2005.mediaflow.core.ChannelFiles;
+import io.github.ohyoo2005.mediaflow.core.DataDirectoryLock;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.Prober;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
 import io.github.ohyoo2005.mediaflow.core.RunStore;
 import io.github.ohyoo2005.mediaflow.core.SafeFetcher;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,20 +49,35 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    ChannelCatalog catalog(MediaFlowProperties p) {
+    ChannelCatalog catalog(MediaFlowProperties p) throws IOException {
         Map<String, List<String>> groups = new LinkedHashMap<>();
         Map<String, List<String>> aliases = new LinkedHashMap<>();
+        if (!p.templateFile().isEmpty()) {
+            ChannelFiles.template(Path.of(p.templateFile()))
+                    .forEach((group, names) -> groups.put(group, new ArrayList<>(names)));
+        }
+        if (!p.aliasFile().isEmpty()) {
+            ChannelFiles.aliases(Path.of(p.aliasFile()))
+                    .forEach((name, others) -> aliases.put(name, new ArrayList<>(others)));
+        }
         for (var group : p.channels()) {
             for (var channel : group.items()) {
                 groups.computeIfAbsent(group.group(), k -> new ArrayList<>()).add(channel.name());
-                if (channel.aliases() != null) aliases.put(channel.name(), channel.aliases());
+                if (channel.aliases() != null) {
+                    aliases.computeIfAbsent(channel.name(), k -> new ArrayList<>()).addAll(channel.aliases());
+                }
             }
         }
         return new ChannelCatalog(groups, aliases);
     }
 
+    @Bean(destroyMethod = "close")
+    DataDirectoryLock dataDirectoryLock(MediaFlowProperties p) throws IOException {
+        return DataDirectoryLock.acquire(p.dataDirectory());
+    }
+
     @Bean
-    IptvEngine engine(AuthorizationPolicy policy, SafeFetcher fetcher, ChannelCatalog catalog,
+    IptvEngine engine(DataDirectoryLock lock, AuthorizationPolicy policy, SafeFetcher fetcher, ChannelCatalog catalog,
                       MediaFlowProperties p, Clock clock) throws IOException {
         var sources = p.sources().stream().map(s -> new IptvEngine.Source(s.id(), s.location())).toList();
         var settings = new IptvEngine.Settings(p.streamsPerChannel(), p.concurrency(), p.perHost(),
@@ -69,7 +87,7 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    RunStore runStore(MediaFlowProperties p, Clock clock) {
+    RunStore runStore(DataDirectoryLock lock, MediaFlowProperties p, Clock clock) {
         return new RunStore(p.dataDirectory().resolve("history.db"), clock);
     }
 
