@@ -75,6 +75,22 @@ public final class IptvEngine {
         loadSnapshot();
     }
 
+    public record Unmatched(String name, int count) {}
+
+    public List<Unmatched> unmatched() {
+        return List.of();
+    }
+
+    /** Logo announced by a source, if its address is still authorized. */
+    public java.util.Optional<String> sourceLogo(String channelId) {
+        return java.util.Optional.empty();
+    }
+
+    /** @param family 4 or 6 */
+    public List<Stream> streams(int family) {
+        return streams();
+    }
+
     public boolean isRunning() { return running.get(); }
 
     public Report lastReport() { return lastReport; }

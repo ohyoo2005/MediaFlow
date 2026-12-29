@@ -35,4 +35,17 @@ class StartupFailureTest {
         for (Throwable t = failure; t != null; t = t.getCause()) messages.append(t.getMessage()).append('\n');
         assertTrue(messages.toString().contains("mediaflow.sort-by"), messages.toString());
     }
+
+    @Test
+    void e7_invalidOutputSettingsStopStartupAndNameThemselves() {
+        for (String setting : new String[] {"logo-directory=no-such-dir", "logo-url-template=http://h/logo.png",
+                "epg-time-shift=PT25H"}) {
+            var failure = assertThrows(Exception.class, () -> SpringApplication.run(MediaFlowApplication.class,
+                    "--server.port=0", "--mediaflow.data-directory=target/e7", "--mediaflow." + setting).close());
+            var messages = new StringBuilder();
+            for (Throwable t = failure; t != null; t = t.getCause()) messages.append(t.getMessage()).append('\n');
+            String name = "mediaflow." + setting.substring(0, setting.indexOf('='));
+            assertTrue(messages.toString().contains(name), messages.toString());
+        }
+    }
 }
