@@ -1,5 +1,5 @@
 # The jar is platform independent, so build natively even for other target architectures.
-FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25 AS build
+FROM --platform=$BUILDPLATFORM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /src
 ARG VERSION=0.1.0-SNAPSHOT
 COPY pom.xml .
