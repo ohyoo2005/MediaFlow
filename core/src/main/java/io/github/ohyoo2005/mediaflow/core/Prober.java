@@ -24,6 +24,9 @@ public final class Prober {
     private static final Pattern RESOLUTION = Pattern.compile("RESOLUTION=\\d+x(\\d+)");
     private static final Pattern URI_ATTRIBUTE = Pattern.compile("URI=\"([^\"]*)\"");
 
+    private static final Pattern DURATION = Pattern.compile("#EXTINF:\\s*(\\d+(?:\\.\\d+)?)");
+    private static final int PLACEHOLDER_SECONDS = 120;
+
     private final SafeFetcher fetcher;
     private final Duration timeout;
     private final String ffprobe;
@@ -69,13 +72,24 @@ public final class Prober {
                 if (body.contains("#EXT-X-STREAM-INF")) return Measurement.fail("nested_master");
                 var checked = checkUris(body, media.finalUri());
                 if (checked.isEmpty()) return Measurement.fail("empty_playlist");
+                if (isPlaceholderLoop(body)) return Measurement.fail("placeholder_loop");
                 segments = checked;
             }
             return speed(fetcher.fetch(segments.getLast(), SAMPLE_LIMIT, timeout), height);
         }
         var segments = checkUris(text, base);
         if (segments.isEmpty()) return Measurement.fail("empty_playlist");
+        if (isPlaceholderLoop(text)) return Measurement.fail("placeholder_loop");
         return speed(fetcher.fetch(segments.getLast(), SAMPLE_LIMIT, timeout), height);
+    }
+
+    /** A finished playlist this short is a "no signal" or advert clip, not a live channel. */
+    private static boolean isPlaceholderLoop(String playlist) {
+        if (!playlist.contains("#EXT-X-ENDLIST")) return false;
+        var matcher = DURATION.matcher(playlist);
+        double seconds = 0;
+        while (matcher.find()) seconds += Double.parseDouble(matcher.group(1));
+        return seconds < PLACEHOLDER_SECONDS;
     }
 
     /** Rejects encryption, authorizes all referenced URIs and returns the ones on their own lines. */

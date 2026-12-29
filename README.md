@@ -4,6 +4,16 @@
 Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址。
 
 ## 快速开始
+
+### 直接运行 jar（需要 Java 25+）
+从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载 `mediaflow.jar`（首个版本发布前请自行 `mvn package`，产物在 `server/target/`）：
+```bash
+mkdir -p config && cp mediaflow.example.yml config/mediaflow.yml   # 然后编辑
+java -jar mediaflow.jar
+```
+`config/` 与 `data/` 相对**当前目录**，请固定在同一目录启动。只有 RTSP 源需要另装 ffmpeg/ffprobe。
+
+### Docker
 ```bash
 cp config/mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 docker compose up -d --build

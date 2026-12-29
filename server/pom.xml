@@ -26,6 +26,14 @@
     <finalName>mediaflow</finalName>
     <plugins>
       <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <!-- SQLite loads a native library; declare it so plain `java -jar` needs no flags -->
+          <archive><manifestEntries><Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access></manifestEntries></archive>
+        </configuration>
+      </plugin>
+      <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
         <executions><execution><goals><goal>repackage</goal><goal>build-info</goal></goals></execution></executions>
