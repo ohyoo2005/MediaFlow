@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class HealthStore {
 
     /** @param history newest last, '1' success and '0' failure */
-    public record Health(String history, double kilobytesPerSecond, int height, long frozenUntil) {
+    public record Health(String history, double kilobytesPerSecond, int height, long frozenUntil,
+                         long delayMillis) {
         public double successRate() {
             return history.isEmpty() ? 0 : history.chars().filter(c -> c == '1').count() / (double) history.length();
         }
@@ -30,9 +31,10 @@ public final class HealthStore {
         if (!Files.exists(file)) return;
         for (String line : AtomicFiles.readLenient(file)) {
             String[] p = line.split("\t");
-            if (p.length != 5) continue;
+            if (p.length != 5 && p.length != 6) continue; // 5: written before delay was recorded
             try {
-                entries.put(p[0], new Health(p[1], Double.parseDouble(p[2]), Integer.parseInt(p[3]), Long.parseLong(p[4])));
+                entries.put(p[0], new Health(p[1], Double.parseDouble(p[2]), Integer.parseInt(p[3]), Long.parseLong(p[4]),
+                        p.length == 6 ? Long.parseLong(p[5]) : -1));
             } catch (NumberFormatException ignored) {
                 // a damaged line only loses history
             }
@@ -42,6 +44,12 @@ public final class HealthStore {
     public boolean isFrozen(String url) {
         var health = entries.get(url);
         return health != null && health.frozenUntil() > clock.millis();
+    }
+
+    /** Success rate so far; unknown URLs rank between proven and failing ones. */
+    double expectation(String url) {
+        var health = entries.get(url);
+        return health == null ? 0.5 : health.successRate();
     }
 
     public Health record(String url, Prober.Measurement m) {
@@ -57,7 +65,8 @@ public final class HealthStore {
                        : old.kilobytesPerSecond() * 0.6 + m.kilobytesPerSecond() * 0.4)
                     : (old == null ? 0 : old.kilobytesPerSecond());
             int height = m.ok() ? m.height() : (old == null ? 0 : old.height());
-            return new Health(history, speed, height, frozen);
+            long delay = m.ok() ? m.delayMillis() : (old == null ? -1 : old.delayMillis());
+            return new Health(history, speed, height, frozen, delay);
         });
     }
 
@@ -67,7 +76,7 @@ public final class HealthStore {
         var text = new StringBuilder();
         entries.forEach((url, h) -> text.append(String.join("\t", url, h.history(),
                 Double.toString(h.kilobytesPerSecond()), Integer.toString(h.height()),
-                Long.toString(h.frozenUntil()))).append('\n'));
+                Long.toString(h.frozenUntil()), Long.toString(h.delayMillis()))).append('\n'));
         AtomicFiles.write(file, text.toString());
     }
 }
