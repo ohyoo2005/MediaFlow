@@ -139,9 +139,11 @@ try:
     assert second.wait(90) != 0
     assert "already in use" in second_log.read_text(errors="replace"), second_log.read_text(errors="replace")
     # A8: guessing is throttled (last, because it locks this address out for a minute)
-    for _ in range(10):
-        assert status_of("/api/v1/status", token="wrong-token-000000") == 401
-    assert status_of("/api/v1/status", token="wrong-token-000000") == 429
+    # earlier wrong attempts (the browser test makes one) count towards the same limit
+    answers = [status_of("/api/v1/status", token="wrong-token-000000") for _ in range(11)]
+    assert answers[-1] == 429 and set(answers) == {401, 429} and answers.index(429) <= 10, answers
+    assert answers == sorted(answers), answers
+    assert status_of("/api/v1/status") == 429, "a blocked address stays blocked"
     print("jar smoke test passed")
 finally:
     for process in running:
