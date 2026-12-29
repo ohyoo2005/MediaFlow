@@ -1,6 +1,7 @@
 package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
+import io.github.ohyoo2005.mediaflow.core.ConfigService;
 import io.github.ohyoo2005.mediaflow.core.Ids;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
@@ -50,8 +51,12 @@ public class IptvController {
 
     private final ChannelCatalog catalog;
 
+    private final ConfigService config;
+
     IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties,
-                   RunStore store, LogoLibrary logos, ChannelCatalog catalog) {
+                   RunStore store, LogoLibrary logos, ChannelCatalog catalog,
+                   ConfigService config) {
+        this.config = config;
         this.logos = logos;
         this.catalog = catalog;
         this.store = store;
@@ -144,6 +149,7 @@ public class IptvController {
         status.put("historyAvailable", store.available());
         status.put("mediaInspection", engine.mediaInspectionAvailable());
         status.put("lastReport", engine.lastReport());
+        status.put("managedConfig", config.status());
         return status;
     }
 

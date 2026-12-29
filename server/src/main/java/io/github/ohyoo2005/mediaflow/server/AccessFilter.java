@@ -1,5 +1,6 @@
 package io.github.ohyoo2005.mediaflow.server;
 
+import io.github.ohyoo2005.mediaflow.core.AuthThrottle;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -21,7 +23,14 @@ public class AccessFilter extends OncePerRequestFilter {
     private final String adminToken;
     private final String playlistToken;
 
-    AccessFilter(MediaFlowProperties properties) {
+    private static final int BODY_LIMIT = 1024 * 1024;
+    private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
+            + "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+    private final AuthThrottle throttle;
+
+    AccessFilter(MediaFlowProperties properties, Clock clock) {
+        this.throttle = new AuthThrottle(clock);
         this.adminToken = properties.adminToken();
         this.playlistToken = properties.playlistToken();
     }
@@ -31,13 +40,24 @@ public class AccessFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         // the servlet path is decoded and normalized by the container, unlike the raw request URI
         String path = request.getServletPath() + (request.getPathInfo() == null ? "" : request.getPathInfo());
+        if (path.equals("/admin") || path.startsWith("/admin/") || path.equals("/openapi.yaml")) {
+            response.setHeader("Content-Security-Policy", CSP);
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setHeader("Referrer-Policy", "no-referrer");
+        }
         if (isManagement(path)) {
-            boolean allowed = adminToken.isEmpty()
-                    ? InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
-                    : matches(request.getHeader("Authorization"), "Bearer " + adminToken);
-            if (!allowed) {
-                response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+            int refusal = refusal(request);
+            if (refusal != 0) {
+                response.sendError(refusal);
                 return;
+            }
+            if (request.getMethod().equals("PUT")) {
+                // an undeclared length could be of any size
+                long length = request.getContentLengthLong();
+                if (length < 0 || length > BODY_LIMIT) {
+                    response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+                    return;
+                }
             }
         } else if (isPlaylist(path) && !playlistToken.isEmpty()
                 && !matches(request.getParameter("token"), playlistToken)) {
@@ -45,6 +65,20 @@ public class AccessFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    /** @return the status to answer with, or 0 to let the request through */
+    private int refusal(HttpServletRequest request) throws IOException {
+        if (adminToken.isEmpty()) {
+            return InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
+                    ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
+        }
+        String client = request.getRemoteAddr();
+        if (throttle.blocked(client)) return 429;
+        String header = request.getHeader("Authorization");
+        if (matches(header, "Bearer " + adminToken)) return 0;
+        if (header != null) throttle.failed(client);
+        return HttpServletResponse.SC_UNAUTHORIZED;
     }
 
     private static boolean isManagement(String path) {

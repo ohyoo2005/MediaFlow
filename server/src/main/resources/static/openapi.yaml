@@ -1,0 +1,103 @@
+openapi: 3.0.3
+info:
+  title: MediaFlow management API
+  version: '1'
+security: [{bearer: []}]
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    Config:
+      type: object
+      additionalProperties: false
+      required: [revision, grants, sources, channels]
+      properties:
+        revision: {type: integer}
+        grants:
+          type: array
+          items:
+            type: object
+            required: [id, host, basis]
+            properties:
+              id: {type: string}
+              host: {type: string}
+              pathPrefix: {type: string}
+              basis: {type: string}
+              validUntil: {type: string, format: date}
+              lan: {type: boolean}
+        sources:
+          type: array
+          items:
+            type: object
+            required: [id, location]
+            properties:
+              id: {type: string}
+              location: {type: string, description: http or https only}
+              userAgent: {type: string}
+        channels:
+          type: array
+          items:
+            type: object
+            required: [group, name]
+            properties:
+              group: {type: string}
+              name: {type: string}
+              aliases: {type: array, items: {type: string}}
+paths:
+  /api/v1/config:
+    get:
+      summary: Managed additions and the ids from the configuration file
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+    put:
+      summary: Replace the managed additions (409 when the revision is stale)
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Config'}}
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/audit:
+    get:
+      summary: Recent administrative changes, newest first (limit 1-200)
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/status:
+    get:
+      summary: Service status
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/refresh:
+    post:
+      summary: Start a refresh (202, or 409 while one runs)
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+    delete:
+      summary: Cancel the running refresh
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/runs:
+    get:
+      summary: Refresh history (limit 1-200)
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/runs/{id}:
+    get:
+      summary: One refresh run
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/unmatched:
+    get:
+      summary: Names that no channel claimed
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
