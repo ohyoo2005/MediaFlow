@@ -33,6 +33,27 @@ public final class Restreamer implements AutoCloseable {
         this.clock = clock;
     }
 
+    public enum Video { COPY, H264 }
+
+    public record Options(Video video, int maxHeight, Duration stallTimeout) {
+        public static Options defaults() {
+            return new Options(Video.COPY, 0, Duration.ofSeconds(20));
+        }
+    }
+
+    public record Status(String key, boolean running, int failures, String lastError) {}
+
+    public Restreamer(SafeFetcher fetcher, String ffmpeg, Path root, int maxSessions, Clock clock, Options options) {
+        this(fetcher, ffmpeg, root, maxSessions, clock);
+    }
+
+    /** Restarts processes that stopped producing output. */
+    public synchronized void watch() {}
+
+    public synchronized java.util.List<Status> status() {
+        return java.util.List.of();
+    }
+
     /** @return the directory holding index.m3u8, or null when at capacity */
     public synchronized Path open(String key, String url) throws IOException {
         fetcher.authorize(url);

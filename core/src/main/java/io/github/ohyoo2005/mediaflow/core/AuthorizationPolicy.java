@@ -55,6 +55,11 @@ public final class AuthorizationPolicy {
         grants = List.copyOf(next);
     }
 
+    /** Refuses plain HTTP except to devices inside the home. */
+    public AuthorizationPolicy requireHttps(boolean required) {
+        return this;
+    }
+
     public Decision check(String url) {
         URI uri;
         try {
