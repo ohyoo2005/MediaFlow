@@ -1,0 +1,20 @@
+# The jar is platform independent, so build natively even for other target architectures.
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25 AS build
+WORKDIR /src
+ARG VERSION=0.1.0-SNAPSHOT
+COPY pom.xml .
+COPY core core
+COPY server server
+RUN mvn -B -q package -DskipTests -Djacoco.skip=true -Drevision=${VERSION}
+
+FROM eclipse-temurin:25-jre
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg curl \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=build /src/server/target/mediaflow.jar .
+RUN useradd --system --uid 10001 mediaflow && mkdir data config && chown mediaflow data
+USER 10001
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD curl -fsS http://127.0.0.1:8080/actuator/health || exit 1
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-XX:+ExitOnOutOfMemoryError", "-jar", "mediaflow.jar"]
