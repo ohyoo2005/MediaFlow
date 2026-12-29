@@ -128,6 +128,24 @@ class SelectionTest {
     }
 
     @Test
+    void p6_quickModeProbesInPreferenceOrderEveryTime() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            try (var origin = new TestOrigin()) {
+                var paths = new java.util.ArrayList<String>();
+                for (int i = 0; i < 8; i++) {
+                    paths.add("/s" + i + ".ts");
+                    origin.pages.put(paths.getLast(), new byte[100_000]);
+                }
+                origin.list("/list", paths.toArray(String[]::new));
+                var selection = selection(Map.of(), 0, Set.of(), List.of(origin.url("/s7.ts")), Selection.Mode.QUICK);
+                origin.engine(dir.resolve("data" + round), "true", selection,
+                        new IptvEngine.Source("l", origin.url("/list"))).refresh();
+                assertEquals(Set.of("/list", "/s7.ts"), origin.agents.keySet(), "round " + round);
+            }
+        }
+    }
+
+    @Test
     void p4_loadsHealthWrittenByTheOldFormat() throws Exception {
         Path file = dir.resolve("health.tsv");
         Files.writeString(file, "http://h/a\t111\t500.0\t720\t0\n");
