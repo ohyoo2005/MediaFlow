@@ -235,55 +235,37 @@ public final class IptvEngine {
             throws IOException, InterruptedException {
         var results = new java.util.concurrent.ConcurrentHashMap<String, HealthStore.Health>();
         var failures = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
-        var global = new Semaphore(Math.max(1, settings.concurrency()), true);
+        var global = new Semaphore(Math.max(1, settings.concurrency()));
         var hosts = new java.util.concurrent.ConcurrentHashMap<String, Semaphore>();
         var tasks = new ArrayList<Callable<Void>>();
         total = candidates.size();
         var selection = settings.selection();
         var good = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>(); // per channel
+        boolean quick = selection.mode() == Selection.Mode.QUICK;
         // most promising first, so that quick mode can stop early
         var order = candidates.keySet().stream()
                 .sorted(Comparator.<String, Boolean>comparing(u -> !selection.isPinned(u))
                         .thenComparingDouble(u -> -health.expectation(u)))
                 .toList();
+        // Thread scheduling gives no ordering, so quick mode probes each channel's candidates one
+        // after another in a single task. Full mode probes everything independently.
+        var queues = new LinkedHashMap<String, List<String>>();
         for (String url : order) {
-            if (health.isFrozen(url)) {
-                failures.merge("frozen", 1, Integer::sum);
-                done.incrementAndGet();
-                continue;
-            }
+            queues.computeIfAbsent(quick ? candidates.get(url).id() : url, k -> new ArrayList<>()).add(url);
+        }
+        for (var queue : queues.values()) {
             tasks.add(() -> {
-                var host = hosts.computeIfAbsent(java.net.URI.create(url).getHost(),
-                        h -> new Semaphore(Math.max(1, settings.perHost()), true));
-                host.acquire();
-                try {
-                    global.acquire();
-                    try {
-                        var found = good.computeIfAbsent(candidates.get(url).id(), k -> new AtomicInteger());
-                        if (selection.mode() == Selection.Mode.QUICK
-                                && found.get() >= settings.streamsPerChannel()) {
-                            return null;
-                        }
-                        var m = prober.probe(url);
-                        var h = health.record(url, m);
-                        outcomes.put(url, m.reason());
-                        String unwanted = m.ok()
-                                ? selection.rejection(m, settings.minKilobytesPerSecond())
-                                : m.reason();
-                        if (unwanted == null) {
-                            results.put(url, h);
-                            found.incrementAndGet();
-                        } else {
-                            // an unwanted stream must not come back through the outage fallback
-                            outcomes.put(url, unwanted);
-                            failures.merge(unwanted, 1, Integer::sum);
-                        }
-                    } finally {
-                        global.release();
+                int good = 0;
+                for (String url : queue) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                    if (quick && good >= settings.streamsPerChannel()) {
                         done.incrementAndGet();
+                    } else if (health.isFrozen(url)) {
+                        failures.merge("frozen", 1, Integer::sum);
+                        done.incrementAndGet();
+                    } else if (probeOne(url, hosts, global, results, failures, outcomes)) {
+                        good++;
                     }
-                } finally {
-                    host.release();
                 }
                 return null;
             });
@@ -299,6 +281,38 @@ public final class IptvEngine {
         }
         failures.forEach((k, v) -> rejected.merge(k, v, Integer::sum));
         return results;
+    }
+
+    /** @return true when the stream is usable */
+    private boolean probeOne(String url, Map<String, Semaphore> hosts, Semaphore global,
+                             Map<String, HealthStore.Health> results, Map<String, Integer> failures,
+                             Map<String, String> outcomes) throws InterruptedException {
+        var host = hosts.computeIfAbsent(java.net.URI.create(url).getHost(),
+                h -> new Semaphore(Math.max(1, settings.perHost())));
+        host.acquire();
+        try {
+            global.acquire();
+            try {
+                var m = prober.probe(url);
+                var h = health.record(url, m);
+                String unwanted = m.ok()
+                        ? settings.selection().rejection(m, settings.minKilobytesPerSecond())
+                        : m.reason();
+                // an unwanted stream must not come back through the outage fallback
+                outcomes.put(url, unwanted == null ? m.reason() : unwanted);
+                if (unwanted != null) {
+                    failures.merge(unwanted, 1, Integer::sum);
+                    return false;
+                }
+                results.put(url, h);
+                return true;
+            } finally {
+                global.release();
+                done.incrementAndGet();
+            }
+        } finally {
+            host.release();
+        }
     }
 
     private List<Stream> rank(Map<String, ChannelCatalog.Channel> candidates, Map<String, HealthStore.Health> ok) {
