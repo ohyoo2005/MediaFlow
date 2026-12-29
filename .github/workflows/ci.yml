@@ -45,6 +45,10 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8080/actuator/health | grep UP
+          sleep 8   # let the startup refresh run
+          # F12: run history must work with a read-only root and a noexec /tmp
+          docker exec mf curl -fsS http://127.0.0.1:8080/api/v1/status | grep '"historyAvailable":true'
+          docker exec mf curl -fsS http://127.0.0.1:8080/api/v1/runs | grep '"startup"'
           # default deny: an unconfigured server publishes nothing
           test "$(curl -fsS http://127.0.0.1:8080/playlist.m3u)" = "#EXTM3U"
       - name: Show logs

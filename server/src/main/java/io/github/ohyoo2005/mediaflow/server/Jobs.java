@@ -3,10 +3,14 @@ package io.github.ohyoo2005.mediaflow.server;
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.EpgMerger;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.RefreshService;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
+import io.github.ohyoo2005.mediaflow.core.RunStore;
 import io.github.ohyoo2005.mediaflow.core.SafeFetcher;
 import java.time.Duration;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
+import java.util.Locale;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -25,16 +29,18 @@ public class Jobs {
     private final ChannelCatalog catalog;
     private final MediaFlowProperties properties;
     private final MeterRegistry meters;
+    private final RefreshService refreshes;
     private volatile String epg;
 
     Jobs(IptvEngine engine, Restreamer restreamer, SafeFetcher fetcher, ChannelCatalog catalog, MediaFlowProperties properties,
-         MeterRegistry meters) {
+         MeterRegistry meters, RunStore store) {
         this.engine = engine;
         this.restreamer = restreamer;
         this.fetcher = fetcher;
         this.catalog = catalog;
         this.properties = properties;
         this.meters = meters;
+        this.refreshes = new RefreshService(engine, store, properties.refreshTimeout(), this::completed);
         Gauge.builder("mediaflow.streams.published", engine, e -> e.streams().size()).register(meters);
     }
 
@@ -42,31 +48,45 @@ public class Jobs {
         return epg;
     }
 
-    /** Runs on its own thread so a long refresh never delays other scheduled work. */
-    @Scheduled(initialDelayString = "${mediaflow.refresh-initial-delay:PT5S}",
-            fixedDelayString = "${mediaflow.refresh-interval:PT6H}")
-    public void scheduledRefresh() {
-        Thread.ofVirtual().name("refresh").start(this::refresh);
+    RefreshService refreshes() {
+        return refreshes;
     }
 
-    void refresh() {
-        long started = System.nanoTime();
-        String outcome = "failure";
+    @Scheduled(initialDelayString = "${mediaflow.refresh-initial-delay:PT5S}")
+    public void startupRefresh() {
+        refreshes.start("startup");
+    }
+
+    /** Disabled when a cron expression is configured. */
+    @Scheduled(initialDelayString = "${mediaflow.refresh-interval:PT6H}",
+            fixedDelayString = "${mediaflow.refresh-interval:PT6H}")
+    public void intervalRefresh() {
+        if ("-".equals(properties.refreshCron())) refreshes.start("interval");
+    }
+
+    @Scheduled(cron = "${mediaflow.refresh-cron:-}")
+    public void cronRefresh() {
+        refreshes.start("cron");
+    }
+
+    private void completed(RefreshService.Outcome outcome) {
+        meters.timer("mediaflow.refresh", "outcome", outcome.status().name().toLowerCase(Locale.ROOT))
+                .record(outcome.duration());
+        var report = outcome.report();
+        if (report == null) return;
+        log.info("refresh finished: {}", report);
+        report.rejected().forEach((reason, count) ->
+                meters.counter("mediaflow.candidates.rejected", "reason", reason).increment(count));
         try {
-            var report = engine.refresh();
-            if (report == null) return;
-            log.info("refresh finished: {}", report);
-            report.rejected().forEach((reason, count) ->
-                    meters.counter("mediaflow.candidates.rejected", "reason", reason).increment(count));
-            outcome = report.keptPrevious() || !report.sourceErrors().isEmpty() ? "degraded" : "success";
             refreshEpg();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            log.error("refresh failed", e);
         }
-        meters.timer("mediaflow.refresh", "outcome", outcome)
-                .record(Duration.ofNanos(System.nanoTime() - started));
+    }
+
+    @PreDestroy
+    void close() {
+        refreshes.close();
     }
 
     private void refreshEpg() throws InterruptedException {
