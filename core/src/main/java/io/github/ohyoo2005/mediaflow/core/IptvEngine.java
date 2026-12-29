@@ -75,6 +75,31 @@ public final class IptvEngine {
         loadSnapshot();
     }
 
+    public record Unmatched(String name, int count) {}
+
+    private static final int UNMATCHED_LIMIT = 500;
+    private static final int UNMATCHED_NAME_LIMIT = 128;
+    private volatile List<Unmatched> unmatched = List.of();
+    private volatile Map<String, String> sourceLogos = Map.of();
+    private final Map<String, Integer> families = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Names from the last refresh that no channel claimed, most frequent first. */
+    public List<Unmatched> unmatched() {
+        return unmatched;
+    }
+
+    /** Logo announced by a source, if its address is still authorized. */
+    public java.util.Optional<String> sourceLogo(String channelId) {
+        return java.util.Optional.ofNullable(sourceLogos.get(channelId)).filter(u -> policy.check(u).allowed());
+    }
+
+    /** @param family 4 or 6; streams whose host cannot be resolved are in neither */
+    public List<Stream> streams(int family) {
+        return streams().stream()
+                .filter(s -> families.computeIfAbsent(s.url(), IptvEngine::addressFamily) == family)
+                .toList();
+    }
+
     public boolean isRunning() { return running.get(); }
 
     public Report lastReport() { return lastReport; }
@@ -98,6 +123,8 @@ public final class IptvEngine {
             var rejected = new TreeMap<String, Integer>();
             var errors = new ArrayList<String>();
             var candidates = new LinkedHashMap<String, ChannelCatalog.Channel>();
+            var strangers = new java.util.HashMap<String, Integer>();
+            var logos = new java.util.HashMap<String, String>();
             for (Source source : sources) {
                 Loaded loaded = load(source);
                 if (loaded.error() != null) errors.add(source.id() + ": " + loaded.error());
@@ -107,12 +134,27 @@ public final class IptvEngine {
                 }
                 for (Entry entry : loaded.entries()) {
                     var channel = catalog.match(entry.name());
-                    if (channel.isEmpty()) continue;
+                    if (channel.isEmpty()) {
+                        String name = entry.name().length() > UNMATCHED_NAME_LIMIT
+                                ? entry.name().substring(0, UNMATCHED_NAME_LIMIT) : entry.name();
+                        strangers.merge(name, 1, Integer::sum);
+                        continue;
+                    }
                     var decision = policy.check(entry.url());
                     if (!decision.allowed()) rejected.merge(decision.reason(), 1, Integer::sum);
-                    else candidates.putIfAbsent(entry.url(), channel.get());
+                    else {
+                        candidates.putIfAbsent(entry.url(), channel.get());
+                        if (!entry.logo().isEmpty() && policy.check(entry.logo()).allowed()) {
+                            logos.putIfAbsent(channel.get().id(), entry.logo());
+                        }
+                    }
                 }
             }
+            unmatched = strangers.entrySet().stream()
+                    .map(e -> new Unmatched(e.getKey(), e.getValue()))
+                    .sorted(Comparator.comparingInt((Unmatched u) -> -u.count()).thenComparing(Unmatched::name))
+                    .limit(UNMATCHED_LIMIT)
+                    .toList();
             var outcomes = new java.util.concurrent.ConcurrentHashMap<String, String>();
             var measured = probeAll(candidates, rejected, outcomes);
             var next = rank(candidates, measured);
@@ -126,6 +168,8 @@ public final class IptvEngine {
             if (Thread.interrupted()) throw new InterruptedException();
             var published = keep ? survivors : next;
             snapshot = published;
+            sourceLogos = Map.copyOf(logos);
+            families.clear();
             saveSnapshot();
             health.save(incomplete ? null : candidates.keySet());
             lastReport = new Report(clock.instant(), candidates.size(), streams().size(), rejected, errors, keep);

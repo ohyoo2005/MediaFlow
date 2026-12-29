@@ -2,6 +2,7 @@ package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.EpgMerger;
+import io.github.ohyoo2005.mediaflow.core.GuideStore;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.RefreshService;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
@@ -30,10 +31,13 @@ public class Jobs {
     private final MediaFlowProperties properties;
     private final MeterRegistry meters;
     private final RefreshService refreshes;
+    private final GuideStore guides;
     private volatile String epg;
 
     Jobs(IptvEngine engine, Restreamer restreamer, SafeFetcher fetcher, ChannelCatalog catalog, MediaFlowProperties properties,
-         MeterRegistry meters, RunStore store) {
+         MeterRegistry meters, RunStore store, GuideStore guides) {
+        this.guides = guides;
+        this.epg = guides.load().orElse(null);
         this.engine = engine;
         this.restreamer = restreamer;
         this.fetcher = fetcher;
@@ -101,10 +105,14 @@ public class Jobs {
             }
         }
         if (documents.isEmpty()) return;
+        var merged = EpgMerger.merge(documents, catalog, properties.epgTimeShift());
+        if (merged.brokenDocuments() > 0) log.warn("{} guide(s) could not be parsed", merged.brokenDocuments());
+        if (merged.xml() == null) return; // keep the previous guide
+        epg = merged.xml();
         try {
-            epg = EpgMerger.merge(documents, catalog);
-        } catch (Exception e) {
-            log.warn("guide could not be parsed: {}", e.getMessage());
+            guides.save(epg);
+        } catch (java.io.IOException e) {
+            log.warn("guide not saved: {}", e.getMessage());
         }
     }
 

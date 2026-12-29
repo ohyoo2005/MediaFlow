@@ -53,7 +53,7 @@ public class AccessFilter extends OncePerRequestFilter {
     }
 
     private static boolean isPlaylist(String path) {
-        return path.startsWith("/playlist.") || path.startsWith("/epg.");
+        return path.startsWith("/playlist.") || path.startsWith("/epg.") || path.startsWith("/logos/");
     }
 
     private static boolean matches(String actual, String expected) {
