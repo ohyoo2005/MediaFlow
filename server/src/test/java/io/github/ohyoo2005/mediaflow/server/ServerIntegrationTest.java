@@ -97,4 +97,26 @@ class ServerIntegrationTest {
         String metrics = send("GET", "/actuator/prometheus", ADMIN).body();
         assertTrue(metrics.contains("mediaflow_streams_published"), "published gauge missing");
     }
+
+    @Test
+    void exposesRunHistoryAndRefreshControl() throws Exception {
+        assertEquals(401, send("GET", "/api/v1/runs", null).statusCode());
+        assertEquals(401, send("DELETE", "/api/v1/refresh", null).statusCode());
+
+        send("POST", "/api/v1/refresh", ADMIN);
+        String runs = "";
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!runs.contains("\"SUCCESS\"") && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            runs = send("GET", "/api/v1/runs?limit=5", ADMIN).body();
+        }
+        assertTrue(runs.contains("\"SUCCESS\""), runs);
+
+        assertEquals(400, send("GET", "/api/v1/runs?limit=0", ADMIN).statusCode());
+        assertEquals(400, send("GET", "/api/v1/runs?limit=201", ADMIN).statusCode());
+        assertEquals(404, send("GET", "/api/v1/runs/999999", ADMIN).statusCode());
+        String status = send("GET", "/api/v1/status", ADMIN).body();
+        assertTrue(status.contains("\"historyAvailable\":true"), status);
+        assertTrue(status.contains("\"progress\""), status);
+    }
 }
