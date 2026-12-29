@@ -8,12 +8,22 @@ public final class Playlists {
     private Playlists() {}
 
     public static String m3u(List<IptvEngine.Stream> streams, String epgUrl, Function<IptvEngine.Stream, String> url) {
+        return m3u(streams, epgUrl, url, s -> null);
+    }
+
+    public static String m3u(List<IptvEngine.Stream> streams, String epgUrl, Function<IptvEngine.Stream, String> url,
+                             Function<IptvEngine.Stream, String> logo) {
         var out = new StringBuilder("#EXTM3U");
         if (epgUrl != null) out.append(" x-tvg-url=\"").append(epgUrl).append('"');
         out.append('\n');
         for (var s : streams) {
-            out.append("#EXTINF:-1 tvg-name=\"").append(clean(s.name()))
-                    .append("\" group-title=\"").append(clean(s.group())).append("\",")
+            // tvg-id equals the channel id used in the merged guide
+            out.append("#EXTINF:-1 tvg-id=\"").append(clean(s.name()))
+                    .append("\" tvg-name=\"").append(clean(s.name()));
+            String image = logo.apply(s);
+            // a URL may contain commas; only what would end the attribute or the line is removed
+            if (image != null) out.append("\" tvg-logo=\"").append(image.replaceAll("[\"\\r\\n]", ""));
+            out.append("\" group-title=\"").append(clean(s.group())).append("\",")
                     .append(clean(s.name())).append('\n').append(url.apply(s)).append('\n');
         }
         return out.toString();

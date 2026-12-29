@@ -1,20 +1,29 @@
 package io.github.ohyoo2005.mediaflow.server;
 
+import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.Ids;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.Playlists;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
 import io.github.ohyoo2005.mediaflow.core.RunStore;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPOutputStream;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,8 +46,14 @@ public class IptvController {
 
     private final RunStore store;
 
+    private final LogoLibrary logos;
+
+    private final ChannelCatalog catalog;
+
     IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties,
-                   RunStore store) {
+                   RunStore store, LogoLibrary logos, ChannelCatalog catalog) {
+        this.logos = logos;
+        this.catalog = catalog;
         this.store = store;
         this.properties = properties;
         this.engine = engine;
@@ -47,20 +62,77 @@ public class IptvController {
     }
 
     @GetMapping(value = "/playlist.m3u", produces = "audio/x-mpegurl;charset=UTF-8")
-    String m3u() {
-        String token = properties.playlistToken().isEmpty() ? "" : "?token=" + properties.playlistToken();
-        String guide = jobs.epg() == null ? null : base() + "/epg.xml" + token;
-        return Playlists.m3u(engine.streams(), guide, playUrl());
+    ResponseEntity<String> m3u(@RequestParam(required = false) String ip) {
+        var streams = streams(ip);
+        if (streams == null) return ResponseEntity.badRequest().build();
+        String guide = jobs.epg() == null ? null : base() + "/epg.xml" + tokenQuery();
+        return ResponseEntity.ok(Playlists.m3u(streams, guide, playUrl(), logoUrl()));
     }
 
     @GetMapping(value = "/playlist.txt", produces = "text/plain;charset=UTF-8")
-    String txt() {
-        return Playlists.txt(engine.streams(), playUrl());
+    ResponseEntity<String> txt(@RequestParam(required = false) String ip) {
+        var streams = streams(ip);
+        if (streams == null) return ResponseEntity.badRequest().build();
+        return ResponseEntity.ok(Playlists.txt(streams, playUrl()));
+    }
+
+    /** @return null for an unknown address family */
+    private List<IptvEngine.Stream> streams(String ip) {
+        if (ip == null) return engine.streams();
+        if (ip.equals("4")) return engine.streams(4);
+        return ip.equals("6") ? engine.streams(6) : null;
+    }
+
+    private String tokenQuery() {
+        return properties.playlistToken().isEmpty() ? "" : "?token=" + properties.playlistToken();
+    }
+
+    /** Own directory first, then the configured template, then what an authorized source announced. */
+    private Function<IptvEngine.Stream, String> logoUrl() {
+        String base = base();
+        var cache = new HashMap<String, String>();
+        return stream -> cache.computeIfAbsent(stream.channelId(), id -> {
+            if (logos.find(stream.name()).isPresent()) return base + "/logos/" + id + tokenQuery();
+            if (!properties.logoUrlTemplate().isEmpty()) {
+                return properties.logoUrlTemplate().replace("{name}",
+                        URLEncoder.encode(stream.name(), StandardCharsets.UTF_8).replace("+", "%20"));
+            }
+            return engine.sourceLogo(id).orElse(null);
+        });
+    }
+
+    /** The id only selects a catalog channel; the file is found by listing the logo directory. */
+    @GetMapping("/logos/{id}")
+    ResponseEntity<Resource> logo(@PathVariable String id) {
+        var file = catalog.all().stream().filter(c -> c.id().equals(id)).findFirst()
+                .flatMap(c -> logos.find(c.name()));
+        if (file.isEmpty()) return ResponseEntity.notFound().build();
+        var resource = new FileSystemResource(file.get());
+        return ResponseEntity.ok()
+                .contentType(MediaTypeFactory.getMediaType(resource).orElse(MediaType.APPLICATION_OCTET_STREAM))
+                .header("X-Content-Type-Options", "nosniff")
+                .body(resource);
     }
 
     @GetMapping(value = "/epg.xml", produces = "application/xml;charset=UTF-8")
     ResponseEntity<String> epg() {
         return jobs.epg() == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(jobs.epg());
+    }
+
+    @GetMapping(value = "/epg.xml.gz", produces = "application/gzip")
+    ResponseEntity<byte[]> epgGzip() throws IOException {
+        String guide = jobs.epg();
+        if (guide == null) return ResponseEntity.notFound().build();
+        var bytes = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(bytes)) {
+            gzip.write(guide.getBytes(StandardCharsets.UTF_8));
+        }
+        return ResponseEntity.ok(bytes.toByteArray());
+    }
+
+    @GetMapping("/api/v1/unmatched")
+    List<IptvEngine.Unmatched> unmatched() {
+        return engine.unmatched();
     }
 
     @GetMapping("/api/v1/status")
