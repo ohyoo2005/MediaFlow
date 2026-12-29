@@ -47,13 +47,25 @@ public record MediaFlowProperties(
         @DefaultValue("0") int maxHeight,
         @DefaultValue List<String> excludedCodecs,
         @DefaultValue List<String> pinned,
-        @DefaultValue("full") Selection.Mode testMode) {
+        @DefaultValue("full") Selection.Mode testMode,
+        @DefaultValue("") String logoDirectory,
+        @DefaultValue("") String logoUrlTemplate,
+        @DefaultValue("PT0S") Duration epgTimeShift) {
 
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);
         requireStrong("playlist-token", playlistToken);
         requireFile("template-file", templateFile);
         requireFile("alias-file", aliasFile);
+        if (!logoDirectory.isEmpty() && !Files.isDirectory(Path.of(logoDirectory))) {
+            throw new IllegalArgumentException("mediaflow.logo-directory is not a directory: " + logoDirectory);
+        }
+        if (!logoUrlTemplate.isEmpty() && !logoUrlTemplate.matches("(?i)https?://[^\\s\"]*\\{name}[^\\s\"]*")) {
+            throw new IllegalArgumentException("mediaflow.logo-url-template must be an http(s) URL containing {name}");
+        }
+        if (epgTimeShift.abs().compareTo(Duration.ofHours(24)) > 0) {
+            throw new IllegalArgumentException("mediaflow.epg-time-shift must be within 24 hours");
+        }
         new Selection(sortBy, minSpeedByHeight == null ? Map.of() : minSpeedByHeight, minHeight, maxHeight,
                 Set.copyOf(excludedCodecs), pinned, testMode);
         for (var source : sources) {

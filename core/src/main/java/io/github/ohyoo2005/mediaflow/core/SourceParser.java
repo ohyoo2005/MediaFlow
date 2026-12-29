@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 public final class SourceParser {
 
     private static final Pattern TVG_NAME = Pattern.compile("tvg-name=\"([^\"]+)\"");
+    private static final Pattern TVG_LOGO = Pattern.compile("tvg-logo=\"(https?://[^\"]+)\"");
     private static final Pattern ATTRIBUTE = Pattern.compile("[\\w-]+=\"[^\"]*\"");
 
     private SourceParser() {}
@@ -16,10 +17,13 @@ public final class SourceParser {
         var entries = new ArrayList<Entry>();
         String name = null;
         boolean protectedEntry = false;
+        String logo = "";
         for (String raw : content.replace("\uFEFF", "").split("\\R")) {
             String line = raw.strip();
             if (line.isEmpty()) continue;
             if (line.startsWith("#EXTINF")) {
+                var image = TVG_LOGO.matcher(line);
+                logo = image.find() ? image.group(1) : "";
                 var tvg = TVG_NAME.matcher(line);
                 if (tvg.find()) {
                     name = tvg.group(1);
@@ -45,9 +49,10 @@ public final class SourceParser {
                 int dollar = url.lastIndexOf('$');
                 if (dollar > 0) url = url.substring(0, dollar);
                 if (!protectedEntry && entryName != null && !entryName.isBlank()) {
-                    entries.add(new Entry(entryName, url, sourceId));
+                    entries.add(new Entry(entryName, url, sourceId, logo));
                 }
                 name = null;
+                logo = "";
                 protectedEntry = false;
             }
         }
