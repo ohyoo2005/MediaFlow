@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.github.ohyoo2005</groupId>
+    <artifactId>mediaflow-parent</artifactId>
+    <version>${revision}</version>
+  </parent>
+  <artifactId>mediaflow-core</artifactId>
+
+  <properties>
+    <jacoco.minimum>0.75</jacoco.minimum>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

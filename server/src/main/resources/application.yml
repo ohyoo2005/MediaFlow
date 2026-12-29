@@ -1,0 +1,20 @@
+server:
+  port: 8080
+  shutdown: graceful
+spring:
+  application:
+    name: mediaflow
+  threads:
+    virtual:
+      enabled: true
+  config:
+    # your own settings, kept outside the jar and outside git
+    import: "optional:file:./config/mediaflow.yml"
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+mediaflow:
+  refresh-interval: PT6H
+  data-directory: data

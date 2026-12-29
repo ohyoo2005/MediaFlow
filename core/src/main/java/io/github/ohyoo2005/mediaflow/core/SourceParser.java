@@ -1,0 +1,56 @@
+package io.github.ohyoo2005.mediaflow.core;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Parses M3U and "name,url" text lists. Entries that declare DRM or custom headers are dropped. */
+public final class SourceParser {
+
+    private static final Pattern TVG_NAME = Pattern.compile("tvg-name=\"([^\"]+)\"");
+    private static final Pattern ATTRIBUTE = Pattern.compile("[\\w-]+=\"[^\"]*\"");
+
+    private SourceParser() {}
+
+    public static List<Entry> parse(String content, String sourceId) {
+        var entries = new ArrayList<Entry>();
+        String name = null;
+        boolean protectedEntry = false;
+        for (String raw : content.replace("\uFEFF", "").split("\\R")) {
+            String line = raw.strip();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("#EXTINF")) {
+                var tvg = TVG_NAME.matcher(line);
+                if (tvg.find()) {
+                    name = tvg.group(1);
+                } else {
+                    String rest = ATTRIBUTE.matcher(line).replaceAll("");
+                    int comma = rest.indexOf(',');
+                    name = comma < 0 ? null : rest.substring(comma + 1).strip();
+                }
+            } else if (line.startsWith("#KODIPROP") || line.startsWith("#EXTVLCOPT") || line.startsWith("#EXTHTTP")) {
+                protectedEntry = true;
+            } else if (line.startsWith("#")) {
+                continue;
+            } else if (line.contains("://")) {
+                String url = line;
+                String entryName = name;
+                int comma = line.indexOf(',');
+                if (comma > 0 && comma < line.indexOf("://")) {
+                    entryName = line.substring(0, comma).strip();
+                    url = line.substring(comma + 1).strip();
+                }
+                // "|Header=..." and "$label" suffixes: headers mean the stream is gated
+                if (url.contains("|")) protectedEntry = true;
+                int dollar = url.lastIndexOf('$');
+                if (dollar > 0) url = url.substring(0, dollar);
+                if (!protectedEntry && entryName != null && !entryName.isBlank()) {
+                    entries.add(new Entry(entryName, url, sourceId));
+                }
+                name = null;
+                protectedEntry = false;
+            }
+        }
+        return entries;
+    }
+}
