@@ -1,0 +1,135 @@
+package io.github.ohyoo2005.mediaflow.core;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+/**
+ * Measures a stream. For HLS, every URI a player would request (variants, segments, maps)
+ * must be authorized, and any encryption is treated as "requires authorization".
+ */
+public final class Prober {
+
+    public record Measurement(boolean ok, String reason, double kilobytesPerSecond, long delayMillis, int height) {
+        static Measurement fail(String reason) { return new Measurement(false, reason, 0, -1, 0); }
+    }
+
+    private static final int PLAYLIST_LIMIT = 1024 * 1024;
+    private static final int SAMPLE_LIMIT = 2 * 1024 * 1024;
+    private static final Pattern RESOLUTION = Pattern.compile("RESOLUTION=\\d+x(\\d+)");
+    private static final Pattern URI_ATTRIBUTE = Pattern.compile("URI=\"([^\"]*)\"");
+
+    private final SafeFetcher fetcher;
+    private final Duration timeout;
+    private final String ffprobe;
+
+    public Prober(SafeFetcher fetcher, Duration timeout, String ffprobe) {
+        this.fetcher = fetcher;
+        this.timeout = timeout;
+        this.ffprobe = ffprobe;
+    }
+
+    public Measurement probe(String url) throws InterruptedException {
+        try {
+            if (url.regionMatches(true, 0, "rtsp:", 0, 5)) return probeRtsp(url);
+            var first = fetcher.fetch(url, SAMPLE_LIMIT, timeout);
+            if (!isPlaylist(first.body())) {
+                // DASH manifests and web pages may carry DRM we do not inspect
+                return looksLikeMarkup(first.body()) ? Measurement.fail("unsupported_format") : speed(first, 0);
+            }
+            return probeHls(first);
+        } catch (SafeFetcher.Denied e) {
+            return Measurement.fail(e.getMessage());
+        } catch (IOException | IllegalArgumentException e) {
+            return Measurement.fail("unreachable");
+        }
+    }
+
+    private Measurement probeHls(SafeFetcher.Result playlist) throws IOException, InterruptedException {
+        int height = 0;
+        if (playlist.truncated() || playlist.body().length > PLAYLIST_LIMIT) return Measurement.fail("playlist_too_large");
+        String text = new String(playlist.body(), StandardCharsets.UTF_8);
+        URI base = playlist.finalUri();
+        if (text.contains("#EXT-X-STREAM-INF")) {
+            var variants = checkUris(text, base);
+            if (variants.isEmpty()) return Measurement.fail("empty_playlist");
+            var matcher = RESOLUTION.matcher(text);
+            while (matcher.find()) height = Math.max(height, Integer.parseInt(matcher.group(1)));
+            // every variant is inspected: a player may pick any of them
+            List<String> segments = List.of();
+            for (String variant : variants.stream().distinct().toList()) {
+                var media = fetcher.fetch(variant, PLAYLIST_LIMIT, timeout);
+                if (media.truncated() || !isPlaylist(media.body())) return Measurement.fail("invalid_variant");
+                String body = new String(media.body(), StandardCharsets.UTF_8);
+                if (body.contains("#EXT-X-STREAM-INF")) return Measurement.fail("nested_master");
+                var checked = checkUris(body, media.finalUri());
+                if (checked.isEmpty()) return Measurement.fail("empty_playlist");
+                segments = checked;
+            }
+            return speed(fetcher.fetch(segments.getLast(), SAMPLE_LIMIT, timeout), height);
+        }
+        var segments = checkUris(text, base);
+        if (segments.isEmpty()) return Measurement.fail("empty_playlist");
+        return speed(fetcher.fetch(segments.getLast(), SAMPLE_LIMIT, timeout), height);
+    }
+
+    /** Rejects encryption, authorizes all referenced URIs and returns the ones on their own lines. */
+    private List<String> checkUris(String text, URI base) throws IOException {
+        var lines = new ArrayList<String>();
+        for (String raw : text.split("\\R")) {
+            String line = raw.strip();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("#")) {
+                if ((line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-SESSION-KEY"))
+                        && !line.matches(".*[:,]METHOD=NONE(,.*)?")) {
+                    throw new SafeFetcher.Denied("encrypted");
+                }
+                var attribute = URI_ATTRIBUTE.matcher(line);
+                while (attribute.find()) fetcher.authorize(base.resolve(attribute.group(1)).toString());
+            } else {
+                String resolved = base.resolve(line).toString();
+                fetcher.authorize(resolved);
+                lines.add(resolved);
+            }
+        }
+        return lines;
+    }
+
+    private static boolean looksLikeMarkup(byte[] body) {
+        String head = new String(body, 0, Math.min(body.length, 64), StandardCharsets.UTF_8).replace("\uFEFF", "");
+        return head.stripLeading().startsWith("<");
+    }
+
+    private static boolean isPlaylist(byte[] body) {
+        return new String(body, 0, Math.min(body.length, 16), StandardCharsets.UTF_8).replace("\uFEFF", "").startsWith("#EXTM3U");
+    }
+
+    private static Measurement speed(SafeFetcher.Result result, int height) {
+        if (result.body().length < 1024) return Measurement.fail("too_little_data");
+        double kbps = result.body().length / 1024.0 / (result.millisTotal() / 1000.0);
+        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height);
+    }
+
+    private Measurement probeRtsp(String url) throws IOException, InterruptedException {
+        fetcher.authorize(url);
+        long started = System.nanoTime();
+        var process = new ProcessBuilder(ffprobe, "-v", "error", "-rtsp_transport", "tcp",
+                "-protocol_whitelist", "rtsp,rtp,tcp,udp", "-select_streams", "v:0",
+                "-show_entries", "stream=height", "-of", "csv=p=0", url)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) return Measurement.fail("timeout");
+            String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+            if (process.exitValue() != 0 || !out.matches("(?s)\\d+.*")) return Measurement.fail("unreachable");
+            int height = Integer.parseInt(out.split("\\D+")[0]);
+            return new Measurement(true, "ok", 0, (System.nanoTime() - started) / 1_000_000, height);
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+}

@@ -1,0 +1,24 @@
+# MediaFlow
+
+家庭直播源整理服务：从你**有权使用**的来源中筛选、测速、排序，向家中设备提供 M3U / TXT / EPG。
+Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址。
+
+## 快速开始
+```bash
+cp config/mediaflow.example.yml config/mediaflow.yml   # 然后编辑
+docker compose up -d --build
+```
+不配置授权清单时播放列表为空，这是预期行为。
+
+## 接口
+| 路径 | 鉴权 |
+|---|---|
+| `GET /playlist.m3u`、`/playlist.txt`、`/epg.xml` | 配置了 `playlist-token` 时需 `?token=` |
+| `GET /api/v1/status`、`POST /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置时仅本机 |
+| `GET /actuator/health` | 无 |
+| `GET /actuator/prometheus`、`/actuator/info` | 同管理接口 |
+
+## 开发
+`mvn verify`（编译告警即失败，含覆盖率门槛）。流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+文档：[架构](docs/ARCHITECTURE.md) · [运维](docs/OPERATIONS.md) · [路线图](docs/ROADMAP.md) · [安全](SECURITY.md)

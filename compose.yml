@@ -1,0 +1,17 @@
+services:
+  mediaflow:
+    build: .
+    image: ghcr.io/ohyoo2005/mediaflow:latest
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config:/app/config:ro
+      - mediaflow-data:/app/data
+    environment:
+      TZ: Asia/Shanghai
+volumes:
+  mediaflow-data:

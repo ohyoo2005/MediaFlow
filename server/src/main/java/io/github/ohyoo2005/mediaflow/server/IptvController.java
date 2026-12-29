@@ -1,0 +1,103 @@
+package io.github.ohyoo2005.mediaflow.server;
+
+import io.github.ohyoo2005.mediaflow.core.Ids;
+import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.Playlists;
+import io.github.ohyoo2005.mediaflow.core.Restreamer;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.function.Function;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+
+@RestController
+public class IptvController {
+
+    private final IptvEngine engine;
+    private final Restreamer restreamer;
+    private final Jobs jobs;
+
+    private final MediaFlowProperties properties;
+
+    IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties) {
+        this.properties = properties;
+        this.engine = engine;
+        this.restreamer = restreamer;
+        this.jobs = jobs;
+    }
+
+    @GetMapping(value = "/playlist.m3u", produces = "audio/x-mpegurl;charset=UTF-8")
+    String m3u() {
+        String token = properties.playlistToken().isEmpty() ? "" : "?token=" + properties.playlistToken();
+        String guide = jobs.epg() == null ? null : base() + "/epg.xml" + token;
+        return Playlists.m3u(engine.streams(), guide, playUrl());
+    }
+
+    @GetMapping(value = "/playlist.txt", produces = "text/plain;charset=UTF-8")
+    String txt() {
+        return Playlists.txt(engine.streams(), playUrl());
+    }
+
+    @GetMapping(value = "/epg.xml", produces = "application/xml;charset=UTF-8")
+    ResponseEntity<String> epg() {
+        return jobs.epg() == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(jobs.epg());
+    }
+
+    @GetMapping("/api/v1/status")
+    Object status() {
+        var status = new LinkedHashMap<String, Object>();
+        status.put("running", engine.isRunning());
+        status.put("streams", engine.streams().size());
+        status.put("lastReport", engine.lastReport());
+        return status;
+    }
+
+    @PostMapping("/api/v1/refresh")
+    ResponseEntity<Void> refresh() {
+        if (engine.isRunning()) return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        Thread.ofVirtual().name("refresh").start(jobs::refresh);
+        return ResponseEntity.accepted().build();
+    }
+
+    /** RTSP channels only; the key selects a published stream, never an arbitrary URL. */
+    @GetMapping("/hls/{key}/{file}")
+    ResponseEntity<Resource> hls(@PathVariable String key, @PathVariable String file)
+            throws IOException, InterruptedException {
+        var stream = engine.streams().stream().filter(s -> key(s).equals(key)).findFirst();
+        if (stream.isEmpty() || !file.matches("index\\.m3u8|index\\d+\\.ts")) {
+            return ResponseEntity.notFound().build();
+        }
+        var directory = restreamer.open(key, stream.get().url());
+        if (directory == null) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        var path = directory.resolve(file);
+        for (int i = 0; i < 100 && !Files.exists(path); i++) Thread.sleep(100);
+        if (!Files.exists(path)) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        String type = file.endsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl";
+        return ResponseEntity.ok().header("Content-Type", type).header("Cache-Control", "no-cache")
+                .body(new FileSystemResource(path));
+    }
+
+    /** Unguessable when a playlist token is set, so segment requests need no query string. */
+    private String key(IptvEngine.Stream stream) {
+        return Ids.of(properties.playlistToken() + "\n" + stream.url());
+    }
+
+    private String base() {
+        String configured = properties.publicUrl();
+        if (!configured.isBlank()) return configured.replaceAll("/+$", "");
+        return ServletUriComponentsBuilder.fromCurrentContextPath().toUriString();
+    }
+
+    private Function<IptvEngine.Stream, String> playUrl() {
+        String base = base();
+        return s -> s.url().startsWith("rtsp:") ? base + "/hls/" + key(s) + "/index.m3u8" : s.url();
+    }
+}
