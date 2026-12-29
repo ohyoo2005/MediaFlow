@@ -39,10 +39,17 @@ public final class SafeFetcher implements AutoCloseable {
 
     /** Reads at most maxBytes; the deadline covers connect, redirects and body. */
     public Result fetch(String url, int maxBytes, Duration deadline) throws IOException, InterruptedException {
+        return fetch(url, maxBytes, deadline, "");
+    }
+
+    /** @param userAgent blank for the default */
+    public Result fetch(String url, int maxBytes, Duration deadline, String userAgent)
+            throws IOException, InterruptedException {
+        String agent = userAgent == null || userAgent.isBlank() ? "mediaflow/0.1" : userAgent;
         var body = new ByteArrayOutputStream();
         var state = new State();
         Future<?> task = executor.submit(() -> {
-            read(url, maxBytes, deadline, body, state);
+            read(url, maxBytes, deadline, agent, body, state);
             return null;
         });
         try {
@@ -69,13 +76,14 @@ public final class SafeFetcher implements AutoCloseable {
         volatile boolean truncated;
     }
 
-    private void read(String url, int maxBytes, Duration deadline, ByteArrayOutputStream body, State state)
+    private void read(String url, int maxBytes, Duration deadline, String agent, ByteArrayOutputStream body,
+                      State state)
             throws IOException, InterruptedException {
         String current = url;
         for (int hop = 0; hop <= 5; hop++) {
             URI uri = authorize(current);
             var request = HttpRequest.newBuilder(uri).timeout(deadline)
-                    .header("User-Agent", "mediaflow/0.1").GET().build();
+                    .header("User-Agent", agent).GET().build();
             HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = response.body()) {
                 int status = response.statusCode();

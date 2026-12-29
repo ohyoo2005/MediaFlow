@@ -26,5 +26,13 @@ mediaflow:
   #    items:
   #      - name: 客厅摄像头
   #        aliases: [livingroom]
+  # Probing and ranking. Resolution and codec need ffprobe; unknown values never exclude a stream.
+  # test-mode: full            # quick: stop once each channel has streams-per-channel results
+  # sort-by: [success, resolution, speed]   # also: delay, ipv4, ipv6
+  # min-height: 0              # e.g. 720
+  # max-height: 0              # 0 = no limit
+  # excluded-codecs: []        # e.g. [hevc] for old televisions
+  # min-speed-by-height: {720: 200, 1080: 500}   # KiB/s
+  # pinned: []                 # URL prefixes ranked first (still authorized and probed)
   blocked-keywords: []
   epg-sources: []

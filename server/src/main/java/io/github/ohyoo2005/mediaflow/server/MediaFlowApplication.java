@@ -79,9 +79,9 @@ public class MediaFlowApplication {
     @Bean
     IptvEngine engine(DataDirectoryLock lock, AuthorizationPolicy policy, SafeFetcher fetcher, ChannelCatalog catalog,
                       MediaFlowProperties p, Clock clock) throws IOException {
-        var sources = p.sources().stream().map(s -> new IptvEngine.Source(s.id(), s.location())).toList();
+        var sources = p.sources().stream().map(s -> new IptvEngine.Source(s.id(), s.location(), s.userAgent())).toList();
         var settings = new IptvEngine.Settings(p.streamsPerChannel(), p.concurrency(), p.perHost(),
-                p.minKilobytesPerSecond(), p.dataDirectory());
+                p.minKilobytesPerSecond(), p.dataDirectory(), p.selection());
         return new IptvEngine(policy, fetcher, new Prober(fetcher, p.probeTimeout(), p.ffprobe()),
                 catalog, sources, settings, clock);
     }

@@ -118,5 +118,6 @@ class ServerIntegrationTest {
         String status = send("GET", "/api/v1/status", ADMIN).body();
         assertTrue(status.contains("\"historyAvailable\":true"), status);
         assertTrue(status.contains("\"progress\""), status);
+        assertTrue(status.contains("\"mediaInspection\""), status);
     }
 }
