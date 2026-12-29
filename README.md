@@ -18,6 +18,10 @@ java -jar mediaflow.jar
 cp config/mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 docker compose up -d --build
 ```
+### 管理界面
+在配置文件里设置 `admin-token`，然后打开 `http://<地址>:8080/admin/`。界面上可添加授权、来源和频道，保存后立即生效。接口说明见 `/openapi.yaml`。
+本服务只提供 HTTP，请仅在家庭内网使用；需要远程访问时在前面加 TLS 反向代理。
+
 不配置授权清单时播放列表为空，这是预期行为。
 
 ## 接口

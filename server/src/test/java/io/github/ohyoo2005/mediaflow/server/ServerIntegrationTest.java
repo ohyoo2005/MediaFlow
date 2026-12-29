@@ -157,4 +157,44 @@ class ServerIntegrationTest {
         assertEquals(401, send("GET", "/api/v1/unmatched", null).statusCode());
         assertTrue(send("GET", "/api/v1/unmatched", ADMIN).body().contains("Stranger"));
     }
+
+    private HttpResponse<String> put(String path, String json) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + ADMIN)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Only rejected changes, so the other tests keep their configuration. */
+    @Test
+    void managementApiRejectsUnsafeChanges() throws Exception {
+        assertEquals(401, send("GET", "/api/v1/config", null).statusCode());
+        assertTrue(send("GET", "/api/v1/config", ADMIN).body().contains("\"revision\":0"));
+
+        String empty = "\"grants\":[],\"sources\":[],\"channels\":[]";
+        assertEquals(409, put("/api/v1/config", "{\"revision\":7," + empty + "}").statusCode());
+        assertEquals(400, put("/api/v1/config", "{\"revision\":0}").statusCode());
+        assertEquals(400, put("/api/v1/config", "{\"revision\":0,\"extra\":1," + empty + "}").statusCode());
+        var localFile = put("/api/v1/config", "{\"revision\":0,\"grants\":[],\"channels\":[],"
+                + "\"sources\":[{\"id\":\"x\",\"location\":\"/etc/passwd\"}]}");
+        assertEquals(400, localFile.statusCode());
+        assertTrue(localFile.body().contains("sources.location"), localFile.body());
+
+        var page = send("GET", "/admin/index.html", null);
+        assertEquals(200, page.statusCode());
+        assertTrue(page.headers().firstValue("Content-Security-Policy").orElse("").contains("script-src 'self'"));
+    }
+
+    @Test
+    void openApiDocumentListsEveryManagementPath(
+            @org.springframework.beans.factory.annotation.Autowired
+            @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")
+            org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping mappings)
+            throws Exception {
+        String document = send("GET", "/openapi.yaml", null).body();
+        mappings.getHandlerMethods().keySet().stream()
+                .flatMap(info -> info.getPatternValues().stream())
+                .filter(path -> path.startsWith("/api/"))
+                .forEach(path -> assertTrue(document.contains("  " + path + ":"), "undocumented: " + path));
+    }
 }

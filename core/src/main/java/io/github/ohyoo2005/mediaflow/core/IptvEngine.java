@@ -52,7 +52,7 @@ public final class IptvEngine {
     private final SafeFetcher fetcher;
     private final Prober prober;
     private final ChannelCatalog catalog;
-    private final List<Source> sources;
+    private volatile List<Source> sources;
     private final Settings settings;
     private final Clock clock;
     private final HealthStore health;
@@ -100,6 +100,11 @@ public final class IptvEngine {
                 .toList();
     }
 
+    /** Takes effect at the next refresh. */
+    void updateSources(List<Source> next) {
+        sources = List.copyOf(next);
+    }
+
     public boolean isRunning() { return running.get(); }
 
     public Report lastReport() { return lastReport; }
@@ -110,7 +115,9 @@ public final class IptvEngine {
 
     /** Re-checked on every read, so an expired or removed grant takes effect immediately. */
     public List<Stream> streams() {
-        return snapshot.stream().filter(s -> policy.check(s.url()).allowed()).toList();
+        return snapshot.stream()
+                .filter(s -> catalog.contains(s.channelId()) && policy.check(s.url()).allowed())
+                .toList();
     }
 
     /** @return null when a refresh is already running */
@@ -184,7 +191,7 @@ public final class IptvEngine {
 
     /** Falls back to the last content that had entries; every entry is still authorized and probed. */
     private Loaded load(Source source) throws InterruptedException {
-        Path cache = settings.dataDirectory().resolve("source-cache").resolve(Ids.of(source.id()));
+        Path cache = settings.dataDirectory().resolve("source-cache").resolve(Ids.of(source.id() + "\n" + source.location()));
         String error;
         try {
             // a location that is no longer granted must not be served from cache either
