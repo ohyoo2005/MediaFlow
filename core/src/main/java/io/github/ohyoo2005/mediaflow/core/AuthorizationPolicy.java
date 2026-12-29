@@ -40,7 +40,7 @@ public final class AuthorizationPolicy {
 
     private static final Set<String> SCHEMES = Set.of("http", "https", "rtsp");
 
-    private final List<Grant> grants;
+    private volatile List<Grant> grants;
     private final List<String> blockedKeywords;
     private final Clock clock;
 
@@ -49,6 +49,10 @@ public final class AuthorizationPolicy {
         this.blockedKeywords = blockedKeywords.stream().filter(k -> !k.isBlank())
                 .map(k -> k.toLowerCase(Locale.ROOT)).toList();
         this.clock = clock;
+    }
+
+    void replaceGrants(List<Grant> next) {
+        grants = List.copyOf(next);
     }
 
     public Decision check(String url) {
