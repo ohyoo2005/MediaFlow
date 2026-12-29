@@ -21,7 +21,7 @@
   <properties>
     <revision>0.1.0-SNAPSHOT</revision>
     <java.version>25</java.version>
-    <jacoco.version>0.8.14</jacoco.version>
+    <jacoco.version>0.8.16</jacoco.version>
     <jacoco.minimum>0.50</jacoco.minimum>
   </properties>
 
