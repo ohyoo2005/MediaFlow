@@ -24,10 +24,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class IptvEngine {
 
     /** @param location an http(s) URL (itself authorized) or a local file path */
-    public record Source(String id, String location) {}
+    public record Source(String id, String location, String userAgent) {
+        public Source(String id, String location) {
+            this(id, location, "");
+        }
+    }
 
     public record Settings(int streamsPerChannel, int concurrency, int perHost, double minKilobytesPerSecond,
-                           Path dataDirectory) {}
+                           Path dataDirectory, Selection selection) {
+        public Settings(int streamsPerChannel, int concurrency, int perHost, double minKilobytesPerSecond,
+                        Path dataDirectory) {
+            this(streamsPerChannel, concurrency, perHost, minKilobytesPerSecond, dataDirectory, Selection.defaults());
+        }
+    }
 
     public record Stream(String channelId, String group, String name, String url) {}
 
@@ -71,6 +80,8 @@ public final class IptvEngine {
     public Report lastReport() { return lastReport; }
 
     public Progress progress() { return new Progress(done.get(), total); }
+
+    public boolean mediaInspectionAvailable() { return prober.inspectionAvailable(); }
 
     /** Re-checked on every read, so an expired or removed grant takes effect immediately. */
     public List<Stream> streams() {
