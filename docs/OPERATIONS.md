@@ -4,6 +4,17 @@
 - 定时：默认每 6 小时；可设 `refresh-cron: "0 0 4 * * *"`（六段，含秒）。单次上限 `refresh-timeout`。
 - 取消刷新：`curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
 - `historyAvailable=false`：历史库不可写或版本更新于程序，播放不受影响；检查磁盘与权限后重启。
+- jar 方式常驻（Linux systemd）：
+  ```ini
+  [Service]
+  User=mediaflow
+  WorkingDirectory=/opt/mediaflow
+  ExecStart=/usr/bin/java -XX:+ExitOnOutOfMemoryError -jar /opt/mediaflow/mediaflow.jar
+  Restart=on-failure
+  [Install]
+  WantedBy=multi-user.target
+  ```
+- 一个数据目录只能运行一个实例（`data/instance.lock`）。
 - 数据：`/app/data`（历史库、快照、健康记录、来源缓存），备份该目录即可；删除后下次刷新重建。
 - 手动刷新（宿主机，需配置 admin-token）：
   `curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
