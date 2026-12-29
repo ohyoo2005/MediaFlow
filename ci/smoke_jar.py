@@ -1,0 +1,102 @@
+"""End-to-end check of `java -jar`: python ci/smoke_jar.py path/to/mediaflow.jar"""
+import http.server, json, pathlib, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+
+jar = str(pathlib.Path(sys.argv[1]).resolve())
+APP = "http://127.0.0.1:18080"
+
+
+class Origin(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        port = self.server.server_address[1]
+        body = {"/a.ts": bytes(200_000),
+                "/list": f"Door Camera HD,http://127.0.0.1:{port}/a.ts\n".encode()}.get(self.path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len(body or b"")))
+        self.end_headers()
+        self.wfile.write(body or b"")
+
+    def log_message(self, *args):
+        pass
+
+
+def call(path, method="GET"):
+    request = urllib.request.Request(APP + path, method=method)
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return response.read().decode()
+
+
+def wait_for(check, log, what):
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        try:
+            if check():
+                return
+        except OSError:
+            pass
+        time.sleep(1)
+    sys.exit(f"timed out: {what}\n{log.read_text(errors='replace')}")
+
+
+def start(work, name, *args):
+    log = work / name
+    with log.open("wb") as out:
+        process = subprocess.Popen(["java", "-jar", jar, *args], cwd=work, stdout=out, stderr=subprocess.STDOUT)
+    return process, log
+
+
+def stop(process):
+    process.terminate()
+    process.wait(30)
+
+
+origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+threading.Thread(target=origin.serve_forever, daemon=True).start()
+work = pathlib.Path(tempfile.mkdtemp())
+running = []
+try:
+    # J2: nothing but the jar
+    app, log = start(work, "empty.log", "--server.port=18080")
+    running.append(app)
+    wait_for(lambda: '"UP"' in call("/actuator/health"), log, "health")
+    wait_for(lambda: json.loads(call("/api/v1/runs")), log, "startup run")
+    assert call("/playlist.m3u").strip() == "#EXTM3U"
+    assert json.loads(call("/api/v1/status"))["historyAvailable"] is True
+    stop(app)
+
+    # J3: configuration from the working directory, template and alias files, real refresh
+    port = origin.server_address[1]
+    (work / "config").mkdir()
+    (work / "config" / "template.txt").write_text("Home,#genre#\nDoor\n", encoding="utf-8")
+    (work / "config" / "alias.txt").write_text("Door,re:(?i)^door.*\n", encoding="utf-8")
+    (work / "config" / "mediaflow.yml").write_text(f"""mediaflow:
+  template-file: config/template.txt
+  alias-file: config/alias.txt
+  grants:
+    - id: local
+      host: 127.0.0.1
+      basis: smoke test
+      lan: true
+  sources:
+    - id: smoke
+      location: http://127.0.0.1:{port}/list
+""", encoding="utf-8")
+    app, log = start(work, "configured.log", "--server.port=18080")
+    running.append(app)
+    wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "published stream")
+    call("/api/v1/refresh", "POST")  # overwrite existing data files
+    wait_for(lambda: not json.loads(call("/api/v1/status"))["running"], log, "second refresh")
+    assert [r["status"] for r in json.loads(call("/api/v1/runs?limit=1"))] == ["SUCCESS"], call("/api/v1/runs")
+    assert "restricted method" not in log.read_text(errors="replace"), log.read_text(errors="replace")
+
+    # J1: a second instance must not share the data directory
+    second, second_log = start(work, "second.log", "--server.port=18081")
+    running.append(second)
+    assert second.wait(90) != 0
+    assert "already in use" in second_log.read_text(errors="replace"), second_log.read_text(errors="replace")
+    print("jar smoke test passed")
+finally:
+    for process in running:
+        if process.poll() is None:
+            stop(process)
+    origin.shutdown()
+    shutil.rmtree(work, ignore_errors=True)
