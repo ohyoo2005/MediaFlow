@@ -50,6 +50,7 @@ public final class IptvEngine {
 
     private final AuthorizationPolicy policy;
     private final SafeFetcher fetcher;
+    private volatile SafeFetcher sourceFetcher;
     private final Prober prober;
     private final ChannelCatalog catalog;
     private volatile List<Source> sources;
@@ -66,6 +67,7 @@ public final class IptvEngine {
                       List<Source> sources, Settings settings, Clock clock) throws IOException {
         this.policy = policy;
         this.fetcher = fetcher;
+        this.sourceFetcher = fetcher;
         this.prober = prober;
         this.catalog = catalog;
         this.sources = List.copyOf(sources);
@@ -78,6 +80,7 @@ public final class IptvEngine {
 
     /** Sources may need another route (a proxy) than the streams themselves. */
     public IptvEngine sourcesVia(SafeFetcher other) {
+        sourceFetcher = other;
         return this;
     }
 
@@ -316,7 +319,7 @@ public final class IptvEngine {
 
     private String read(Source source) throws IOException, InterruptedException {
         if (!isRemote(source)) return Files.readString(Path.of(source.location()), StandardCharsets.UTF_8);
-        var result = fetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30), source.userAgent());
+        var result = sourceFetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30), source.userAgent());
         if (result.truncated()) throw new IOException("source incomplete or too large");
         return new String(result.body(), StandardCharsets.UTF_8);
     }
