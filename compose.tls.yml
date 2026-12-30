@@ -1,0 +1,24 @@
+# HTTPS through Caddy:
+#   MEDIAFLOW_DOMAIN=tv.example.org docker compose -f compose.yml -f compose.tls.yml up -d
+# Set mediaflow.admin-token (every request arrives through the proxy) and public-url: https://<domain>.
+services:
+  mediaflow:
+    # only Caddy may reach the application: it trusts the proxy's forwarded headers
+    ports: !reset []
+    environment:
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [mediaflow]
+    ports: ["80:80", "443:443"]
+    environment:
+      MEDIAFLOW_DOMAIN: ${MEDIAFLOW_DOMAIN:?set the public host name}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # certificates and the ACME account must survive restarts, or issuance hits rate limits
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:
