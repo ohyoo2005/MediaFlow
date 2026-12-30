@@ -116,7 +116,8 @@ public class Jobs {
         }
     }
 
-    @Scheduled(fixedDelay = 15000)
+    /** Also restarts, on the next request, processes that stalled. */
+    @Scheduled(fixedDelay = 5000)
     public void stopIdleRestreams() {
         restreamer.stopIdle(Duration.ofSeconds(60));
     }

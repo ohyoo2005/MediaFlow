@@ -1,0 +1,19 @@
+# Serve HTTPS from PEM files that an ACME client keeps renewed. Enable with
+#   --spring.profiles.active=tls
+# and set MEDIAFLOW_TLS_CERTIFICATE (full chain) and MEDIAFLOW_TLS_KEY. Renewed files are picked up
+# without a restart.
+server:
+  port: 8443
+  ssl:
+    bundle: mediaflow
+spring:
+  ssl:
+    bundle:
+      pem:
+        mediaflow:
+          reload-on-update: true
+          keystore:
+            certificate: file:${MEDIAFLOW_TLS_CERTIFICATE}
+            private-key: file:${MEDIAFLOW_TLS_KEY}
+mediaflow:
+  tls-certificate: ${MEDIAFLOW_TLS_CERTIFICATE}
