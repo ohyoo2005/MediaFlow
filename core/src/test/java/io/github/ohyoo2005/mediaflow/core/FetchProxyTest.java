@@ -56,4 +56,20 @@ class FetchProxyTest {
             assertThrows(IOException.class, () -> get(fetcher, "http://203.0.113.7/list"));
         }
     }
+
+    @Test
+    void x1_theEngineReadsSourcesThroughTheSourceFetcher(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var proxy = answering("Demo,http://203.0.113.7/a.ts");
+        var address = new InetSocketAddress("127.0.0.1", proxy.getAddress().getPort());
+        try (var direct = new SafeFetcher(policy); var proxied = new SafeFetcher(policy, () -> address)) {
+            var engine = new IptvEngine(policy, direct, new Prober(direct, Duration.ofSeconds(2), "ffprobe"),
+                    new ChannelCatalog(java.util.Map.of("g", List.of("Demo")), java.util.Map.of()),
+                    List.of(new IptvEngine.Source("s", "http://203.0.113.7/list")),
+                    new IptvEngine.Settings(5, 1, 1, 1, dir), Clock.systemUTC()).sourcesVia(proxied);
+            assertEquals(1, engine.refresh().candidates());
+        } finally {
+            proxy.stop(0);
+        }
+    }
 }
