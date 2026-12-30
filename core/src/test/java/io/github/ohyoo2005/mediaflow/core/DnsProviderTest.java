@@ -42,7 +42,7 @@ class DnsProviderTest {
     @Test
     void aliyunSignatureMatchesThePublishedExample() {
         var params = new LinkedHashMap<String, String>();
-        params.put("TimeStamp", "2016-02-23T12:46:24Z");
+        params.put("Timestamp", "2016-02-23T12:46:24Z");
         params.put("Format", "XML");
         params.put("AccessKeyId", "testid");
         params.put("Action", "DescribeRegions");

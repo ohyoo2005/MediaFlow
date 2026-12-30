@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -75,7 +74,7 @@ public final class CertificateRenewer {
         if (clock.instant().isBefore(notBefore) || !due(domain)) return;
         try {
             var issued = issuer.issue(domain);
-            writePrivate(key(), issued.keyPem());
+            AtomicFiles.writePrivate(key(), issued.keyPem());
             AtomicFiles.write(certificate(), issued.chainPem());
             AtomicFiles.write(domainFile(), domain);
             failures = 0;
@@ -107,19 +106,5 @@ public final class CertificateRenewer {
         } catch (IOException | CertificateException e) {
             return true;
         }
-    }
-
-    /** Readable by the owner only, from the moment the file exists. */
-    private static void writePrivate(Path file, String content) throws IOException {
-        Files.createDirectories(file.toAbsolutePath().getParent());
-        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.deleteIfExists(temp);
-        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-            Files.createFile(temp,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-        }
-        Files.writeString(temp, content, StandardCharsets.UTF_8);
-        Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
     }
 }
