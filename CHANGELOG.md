@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Changed
+- **不兼容**：公网授权下的 HTTP 地址默认拒绝（`mediaflow.require-https`）
+- 管理界面改版：分页、自适应、深色模式
 - `POST /api/v1/refresh` 返回 `{"runId": n}`
 - 指标 `mediaflow.refresh` 的 `outcome` 改为任务状态名（success、degraded、failed、cancelled）
 ### Fixed
@@ -9,6 +11,8 @@
 - 一份损坏的节目单会使整次合并失败
 - 数据文件损坏导致无法启动；单个来源故障导致频道消失；故障时健康历史被清空
 ### Added
+- HTTPS：`tls` profile（证书热加载、到期告警）、Caddy compose 覆盖文件、HSTS
+- RTMP 输入、可选 H.264 转码、推流看门狗与退避、`/api/v1/restreams`
 - 管理界面与 `/api/v1/config`、`/api/v1/audit`、OpenAPI 文档、令牌尝试限流
 - 台标与 tvg-id、`/epg.xml.gz`、节目单时移与落盘、未匹配频道报告、`?ip=4|6`
 - 分辨率/编码识别与过滤、按分辨率限速、可配置排序、quick 模式、置顶、来源 User-Agent
