@@ -25,6 +25,8 @@ import java.util.Map;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
@@ -34,7 +36,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class MediaFlowApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(MediaFlowApplication.class, args);
+        if (Launcher.desktop(args)) Launcher.run(args);
+        else SpringApplication.run(MediaFlowApplication.class, args);
     }
 
     @Bean
@@ -50,6 +53,22 @@ public class MediaFlowApplication {
     @Bean(destroyMethod = "close")
     SafeFetcher fetcher(AuthorizationPolicy policy) {
         return new SafeFetcher(policy);
+    }
+
+    /** Sources and guides may go through the proxy set in the web page; streams never do. */
+    @Bean(destroyMethod = "close")
+    SourceFetcher sourceFetcher(AuthorizationPolicy policy, RuntimeSettings settings) {
+        return new SourceFetcher(new SafeFetcher(policy, () -> settings.current().proxyAddress()));
+    }
+
+    @Bean
+    RuntimeSettings runtimeSettings(DataDirectoryLock lock, MediaFlowProperties p) {
+        return new RuntimeSettings(p.dataDirectory().resolve("settings.properties"));
+    }
+
+    @Bean
+    WebServerFactoryCustomizer<TomcatServletWebServerFactory> rememberConnector(PrimaryConnector primary) {
+        return factory -> factory.addConnectorCustomizers(primary);
     }
 
     @Bean
@@ -105,11 +124,11 @@ public class MediaFlowApplication {
     @Bean
     IptvEngine engine(DataDirectoryLock lock, AuthorizationPolicy policy, SafeFetcher fetcher, ChannelCatalog catalog,
                       MediaFlowProperties p, Clock clock, ConfigService config, ConfigService.Base base,
-                      Restreamer restreamer) throws IOException {
+                      Restreamer restreamer, SourceFetcher sources) throws IOException {
         var settings = new IptvEngine.Settings(p.streamsPerChannel(), p.concurrency(), p.perHost(),
                 p.minKilobytesPerSecond(), p.dataDirectory(), p.selection());
         var engine = new IptvEngine(policy, fetcher, new Prober(fetcher, p.probeTimeout(), p.ffprobe()),
-                catalog, base.sources(), settings, clock);
+                catalog, base.sources(), settings, clock).sourcesVia(sources.fetcher());
         // running restreams may belong to what was just revoked; they restart on demand if still allowed
         config.attach(engine, () -> restreamer.stopIdle(Duration.ofMillis(-1)));
         return engine;

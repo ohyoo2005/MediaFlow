@@ -40,7 +40,7 @@ class FetchProxyTest {
     void x1_publicAddressesUseTheProxyAndHomeAddressesDoNot() throws Exception {
         var proxy = answering("proxy");
         var home = answering("home");
-        var address = new InetSocketAddress("127.0.0.1", proxy.getAddress().getPort());
+        var address = InetSocketAddress.createUnresolved("127.0.0.1", proxy.getAddress().getPort());
         try (var fetcher = new SafeFetcher(policy, () -> address)) {
             assertEquals("proxy", get(fetcher, "http://203.0.113.7/list"));
             assertEquals("home", get(fetcher, "http://127.0.0.1:" + home.getAddress().getPort() + "/list"));
