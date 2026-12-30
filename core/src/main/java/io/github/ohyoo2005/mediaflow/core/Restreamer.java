@@ -1,68 +1,219 @@
 package io.github.ohyoo2005.mediaflow.core;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
-/** On-demand RTSP to HLS (stream copy) for devices that cannot play RTSP. */
+/**
+ * On-demand RTSP/RTMP to HLS for devices that cannot play them. A process that dies or stops producing
+ * output is replaced on the next request, with growing pauses so a dead source cannot cause a spawn loop.
+ */
 public final class Restreamer implements AutoCloseable {
+
+    public enum Video { COPY, H264 }
+
+    /**
+     * @param maxHeight only used when transcoding; 0 keeps the source size
+     */
+    public record Options(Video video, int maxHeight, Duration stallTimeout) {
+        public static Options defaults() {
+            return new Options(Video.COPY, 0, Duration.ofSeconds(20));
+        }
+    }
+
+    public record Status(String key, boolean running, int failures, String lastError) {}
 
     private static final class Session {
         Process process;
         Path directory;
+        String url;
+        long started;
         long lastAccess;
+        long lastOutput;
+        long newestFile;
     }
 
+    private record Failure(int count, long retryAt, String reason) {}
+
+    private static final String LOG = "ffmpeg.log";
+    private static final long FIRST_PAUSE = 5_000;
+    private static final long LONGEST_PAUSE = 60_000;
+    private static final long HEALTHY_AFTER = 60_000;
+
     private final Map<String, Session> sessions = new HashMap<>();
+    private final Map<String, Failure> failures = new HashMap<>();
     private final SafeFetcher fetcher;
     private final String ffmpeg;
     private final Path root;
     private final int maxSessions;
     private final Clock clock;
+    private final Options options;
 
     public Restreamer(SafeFetcher fetcher, String ffmpeg, Path root, int maxSessions, Clock clock) {
-        this.fetcher = fetcher;
-        this.ffmpeg = ffmpeg;
-        this.root = root;
-        this.maxSessions = maxSessions;
-        this.clock = clock;
+        this(fetcher, ffmpeg, root, maxSessions, clock, Options.defaults());
     }
 
-    /** @return the directory holding index.m3u8, or null when at capacity */
+    /** @param root a directory of its own: whatever a previous run left in it is removed */
+    public Restreamer(SafeFetcher fetcher, String ffmpeg, Path root, int maxSessions, Clock clock, Options options) {
+        this.fetcher = fetcher;
+        this.ffmpeg = ffmpeg;
+        this.root = root.toAbsolutePath().normalize();
+        this.maxSessions = maxSessions;
+        this.clock = clock;
+        this.options = options;
+        try (var children = Files.list(this.root)) {
+            children.forEach(Restreamer::delete);
+        } catch (IOException ignored) {
+            // nothing to clean up
+        }
+    }
+
+    /** True for the addresses that are played through a restream. */
+    public static boolean handles(String url) {
+        return url.regionMatches(true, 0, "rtsp:", 0, 5) || url.regionMatches(true, 0, "rtmp:", 0, 5);
+    }
+
+    /** The protocol whitelist keeps a hostile server from steering ffmpeg to files or other protocols. */
+    static List<String> inputOptions(String url) {
+        return url.regionMatches(true, 0, "rtsp:", 0, 5)
+                ? List.of("-rtsp_transport", "tcp", "-protocol_whitelist", "rtsp,rtp,tcp,udp")
+                : List.of("-protocol_whitelist", "rtmp,tcp");
+    }
+
+    /** @return the directory holding index.m3u8, or null when at capacity or waiting after a failure */
     public synchronized Path open(String key, String url) throws IOException {
         fetcher.authorize(url);
-        if (!url.regionMatches(true, 0, "rtsp:", 0, 5)) throw new SafeFetcher.Denied("restream_is_rtsp_only");
+        if (!handles(url)) throw new SafeFetcher.Denied("restream_is_rtsp_only");
+        Path directory = root.resolve(key).normalize();
+        if (!directory.startsWith(root) || directory.equals(root)) throw new SafeFetcher.Denied("invalid_key");
         var session = sessions.get(key);
-        if (session != null && session.process.isAlive()) {
-            session.lastAccess = clock.millis();
-            return session.directory;
+        if (session != null) {
+            if (session.process.isAlive()) {
+                session.lastAccess = clock.millis();
+                return session.directory;
+            }
+            fail(key, "ffmpeg ended with code " + session.process.exitValue());
         }
-        if (session != null) stop(key);
+        var failure = failures.get(key);
+        if (failure != null && clock.millis() < failure.retryAt()) return null;
         if (sessions.size() >= maxSessions) return null;
         session = new Session();
-        Path base = root.toAbsolutePath().normalize();
-        Path directory = base.resolve(key).normalize();
-        if (!directory.startsWith(base) || directory.equals(base)) throw new SafeFetcher.Denied("invalid_key");
         session.directory = Files.createDirectories(directory);
-        session.lastAccess = clock.millis();
-        session.process = new ProcessBuilder(ffmpeg, "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp",
-                "-protocol_whitelist", "rtsp,rtp,tcp,udp", "-i", url,
-                "-c:v", "copy", "-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "6",
-                "-hls_flags", "delete_segments", session.directory.resolve("index.m3u8").toString())
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        session.url = url;
+        session.started = session.lastAccess = session.lastOutput = clock.millis();
+        try {
+            session.process = new ProcessBuilder(command(url, directory))
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(directory.resolve(LOG).toFile()).start();
+        } catch (IOException e) {
+            delete(directory);
+            record(key, "cannot start ffmpeg: " + e.getMessage());
+            return null;
+        }
         sessions.put(key, session);
         return session.directory;
     }
 
+    private List<String> command(String url, Path directory) {
+        var command = new ArrayList<>(List.of(ffmpeg, "-nostdin", "-loglevel", "error"));
+        command.addAll(inputOptions(url));
+        command.addAll(List.of("-i", url));
+        if (options.video() == Video.COPY) {
+            command.addAll(List.of("-c:v", "copy"));
+        } else {
+            command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                    "-g", "50", "-pix_fmt", "yuv420p"));
+            if (options.maxHeight() > 0) {
+                command.addAll(List.of("-vf", "scale=-2:'trunc(min(" + options.maxHeight() + ",ih)/2)*2'"));
+            }
+        }
+        // numbering from the clock: a restarted process must not reuse names a player has already seen
+        command.addAll(List.of("-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "6",
+                "-hls_start_number_source", "epoch", "-hls_flags", "delete_segments",
+                directory.resolve("index.m3u8").toString()));
+        return command;
+    }
+
+    /** Stops processes that ended or no longer produce output; the next request starts them again. */
+    public synchronized void watch() {
+        long now = clock.millis();
+        for (String key : List.copyOf(sessions.keySet())) {
+            var session = sessions.get(key);
+            if (!session.process.isAlive()) {
+                fail(key, "ffmpeg ended with code " + session.process.exitValue());
+                continue;
+            }
+            long newest = newestOutput(session.directory);
+            if (newest != session.newestFile) {
+                session.newestFile = newest;
+                session.lastOutput = now;
+                if (now - session.started > HEALTHY_AFTER) failures.remove(key);
+            } else if (now - session.lastOutput > options.stallTimeout().toMillis()) {
+                fail(key, "no output for " + options.stallTimeout().toSeconds() + "s");
+            }
+        }
+    }
+
+    private static long newestOutput(Path directory) {
+        try (var files = Files.list(directory)) {
+            return files.filter(p -> !p.getFileName().toString().equals(LOG))
+                    .mapToLong(p -> p.toFile().lastModified()).max().orElse(0);
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    public synchronized List<Status> status() {
+        var keys = new java.util.TreeSet<>(sessions.keySet());
+        keys.addAll(failures.keySet());
+        return keys.stream().map(key -> {
+            var session = sessions.get(key);
+            var failure = failures.get(key);
+            return new Status(key, session != null && session.process.isAlive(),
+                    failure == null ? 0 : failure.count(), failure == null ? null : failure.reason());
+        }).toList();
+    }
+
+    private void fail(String key, String reason) {
+        var session = sessions.get(key);
+        String detail = tail(session.directory.resolve(LOG), session.url);
+        stop(key);
+        record(key, detail.isEmpty() ? reason : reason + ": " + detail);
+    }
+
+    private void record(String key, String reason) {
+        var previous = failures.get(key);
+        int count = previous == null ? 1 : previous.count() + 1;
+        long pause = Math.min(LONGEST_PAUSE, FIRST_PAUSE << Math.min(count - 1, 10));
+        failures.put(key, new Failure(count, clock.millis() + pause, reason));
+    }
+
+    /** The end of what ffmpeg complained about, without the source address (it may carry a secret). */
+    private static String tail(Path log, String url) {
+        try (var file = new RandomAccessFile(log.toFile(), "r")) {
+            var bytes = new byte[(int) Math.min(file.length(), 2048)];
+            file.seek(file.length() - bytes.length);
+            file.readFully(bytes);
+            String text = new String(bytes, StandardCharsets.UTF_8).replace(url, "<source>").strip();
+            return text.length() > 300 ? text.substring(text.length() - 300) : text;
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
     public synchronized void stopIdle(Duration idle) {
+        watch();
         sessions.entrySet().stream()
-                .filter(e -> !e.getValue().process.isAlive() || clock.millis() - e.getValue().lastAccess > idle.toMillis())
+                .filter(e -> clock.millis() - e.getValue().lastAccess > idle.toMillis())
                 .map(Map.Entry::getKey).toList().forEach(this::stop);
     }
 
@@ -72,13 +223,18 @@ public final class Restreamer implements AutoCloseable {
         session.process.destroyForcibly();
         try {
             session.process.waitFor();
-            try (var files = Files.walk(session.directory)) {
-                files.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-            }
-        } catch (IOException ignored) {
-            // temporary files only
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+        delete(session.directory);
+    }
+
+    /** Temporary files only; symbolic links are removed, never followed. */
+    private static void delete(Path path) {
+        try (var files = Files.walk(path)) {
+            files.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+        } catch (IOException ignored) {
+            // the next start tries again
         }
     }
 

@@ -1,5 +1,5 @@
 """End-to-end check of `java -jar`: python ci/smoke_jar.py path/to/mediaflow.jar [--ui]"""
-import http.server, json, pathlib, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import http.server, json, os, pathlib, shutil, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 jar = str(pathlib.Path(sys.argv[1]).resolve())
 APP = "http://127.0.0.1:18080"
@@ -59,10 +59,23 @@ def wait_for(check, log, what):
     sys.exit(f"timed out: {what}\n{log.read_text(errors='replace')}")
 
 
-def start(work, name, *args):
+def new_certificate(work, common_name):
+    """Writes a fresh self-signed pair over tls.crt and tls.key, as a renewal would. Returns the DER bytes."""
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "90",
+                    "-subj", f"/CN={common_name}", "-keyout", str(work / "tls.key"),
+                    "-out", str(work / "tls.crt")], check=True, capture_output=True)
+    return ssl.PEM_cert_to_DER_cert((work / "tls.crt").read_text())
+
+
+def served_certificate(port):
+    return ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate(("127.0.0.1", port), timeout=5))
+
+
+def start(work, name, *args, env=None):
     log = work / name
     with log.open("wb") as out:
-        process = subprocess.Popen(["java", "-jar", jar, *args], cwd=work, stdout=out, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(["java", "-jar", jar, *args], cwd=work, stdout=out, stderr=subprocess.STDOUT,
+                                   env={**os.environ, **(env or {})})
     return process, log
 
 
@@ -132,6 +145,22 @@ try:
     change(grants=[])  # A6: revocation is immediate
     assert "//localhost:" not in call("/playlist.m3u"), call("/playlist.m3u")
     assert "+kitchen" in call("/api/v1/audit") and "-kitchen" in call("/api/v1/audit")
+
+    # S4: the tls profile serves HTTPS, and a renewed certificate is picked up without a restart
+    tls = pathlib.Path(tempfile.mkdtemp(dir=work))
+    first = new_certificate(tls, "before")
+    secure, secure_log = start(tls, "tls.log", "--spring.profiles.active=tls", "--server.port=18443",
+                               env={"MEDIAFLOW_TLS_CERTIFICATE": str(tls / "tls.crt"),
+                                    "MEDIAFLOW_TLS_KEY": str(tls / "tls.key")})
+    running.append(secure)
+    wait_for(lambda: served_certificate(18443) == first, secure_log, "HTTPS")
+    insecure = ssl._create_unverified_context()
+    with urllib.request.urlopen("https://127.0.0.1:18443/actuator/health", context=insecure, timeout=5) as response:
+        assert response.headers["Strict-Transport-Security"], response.headers
+    renewed = new_certificate(tls, "after")
+    wait_for(lambda: served_certificate(18443) == renewed, secure_log, "renewed certificate")
+    assert secure.poll() is None
+    stop(secure)
 
     # J1: a second instance must not share the data directory
     second, second_log = start(work, "second.log", "--server.port=18081")

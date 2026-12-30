@@ -37,7 +37,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 @RestController
 public class IptvController {
 
-    private static final Pattern SEGMENT = Pattern.compile("index(\\d{1,9})\\.ts");
+    private static final Pattern SEGMENT = Pattern.compile("index(\\d{1,12})\\.ts");
 
     private final IptvEngine engine;
     private final Restreamer restreamer;
@@ -53,9 +53,12 @@ public class IptvController {
 
     private final ConfigService config;
 
+    private final CertificateMonitor certificate;
+
     IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties,
                    RunStore store, LogoLibrary logos, ChannelCatalog catalog,
-                   ConfigService config) {
+                   ConfigService config, CertificateMonitor certificate) {
+        this.certificate = certificate;
         this.config = config;
         this.logos = logos;
         this.catalog = catalog;
@@ -150,7 +153,18 @@ public class IptvController {
         status.put("mediaInspection", engine.mediaInspectionAvailable());
         status.put("lastReport", engine.lastReport());
         status.put("managedConfig", config.status());
+        status.put("tls", certificate.status());
         return status;
+    }
+
+    public record Restream(String channel, boolean running, int failures, String lastError) {}
+
+    @GetMapping("/api/v1/restreams")
+    List<Restream> restreams() {
+        var names = new HashMap<String, String>();
+        engine.streams().forEach(s -> names.put(key(s), s.name()));
+        return restreamer.status().stream().map(r -> new Restream(names.getOrDefault(r.key(), r.key()),
+                r.running(), r.failures(), r.lastError())).toList();
     }
 
     @PostMapping("/api/v1/refresh")
@@ -178,7 +192,7 @@ public class IptvController {
         return ResponseEntity.of(store.find(id));
     }
 
-    /** RTSP channels only; the key selects a published stream, never an arbitrary URL. */
+    /** RTSP and RTMP channels only; the key selects a published stream, never an arbitrary URL. */
     @GetMapping("/hls/{key}/{file}")
     ResponseEntity<Resource> hls(@PathVariable String key, @PathVariable String file)
             throws IOException, InterruptedException {
@@ -191,7 +205,7 @@ public class IptvController {
         // nothing from the request reaches the file system: both names are rebuilt on the server
         var directory = restreamer.open(key(stream.get()), stream.get().url());
         if (directory == null) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        var path = directory.resolve(playlist ? "index.m3u8" : "index" + Integer.parseInt(segment.group(1)) + ".ts");
+        var path = directory.resolve(playlist ? "index.m3u8" : "index" + Long.parseLong(segment.group(1)) + ".ts");
         for (int i = 0; i < 100 && !Files.exists(path); i++) Thread.sleep(100);
         if (!Files.exists(path)) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         String type = !playlist ? "video/mp2t" : "application/vnd.apple.mpegurl";
@@ -212,6 +226,6 @@ public class IptvController {
 
     private Function<IptvEngine.Stream, String> playUrl() {
         String base = base();
-        return s -> s.url().startsWith("rtsp:") ? base + "/hls/" + key(s) + "/index.m3u8" : s.url();
+        return s -> Restreamer.handles(s.url()) ? base + "/hls/" + key(s) + "/index.m3u8" : s.url();
     }
 }

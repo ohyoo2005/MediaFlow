@@ -44,7 +44,7 @@ public class MediaFlowApplication {
 
     @Bean
     AuthorizationPolicy policy(ConfigService.Base base, MediaFlowProperties p, Clock clock) {
-        return new AuthorizationPolicy(base.grants(), p.blockedKeywords(), clock);
+        return new AuthorizationPolicy(base.grants(), p.blockedKeywords(), clock).requireHttps(p.requireHttps());
     }
 
     @Bean(destroyMethod = "close")
@@ -131,7 +131,10 @@ public class MediaFlowApplication {
     }
 
     @Bean(destroyMethod = "close")
-    Restreamer restreamer(SafeFetcher fetcher, MediaFlowProperties p, Clock clock) {
-        return new Restreamer(fetcher, p.ffmpeg(), p.dataDirectory().resolve("hls"), p.maxRestreams(), clock);
+    Restreamer restreamer(DataDirectoryLock lock, SafeFetcher fetcher, MediaFlowProperties p, Clock clock) {
+        // the lock comes first: starting removes left-over segments, which must not be a running instance's
+        var options = new Restreamer.Options(p.restreamVideo(), p.restreamMaxHeight(),
+                Restreamer.Options.defaults().stallTimeout());
+        return new Restreamer(fetcher, p.ffmpeg(), p.dataDirectory().resolve("hls"), p.maxRestreams(), clock, options);
     }
 }

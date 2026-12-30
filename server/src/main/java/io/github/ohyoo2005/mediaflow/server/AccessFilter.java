@@ -40,6 +40,8 @@ public class AccessFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         // the servlet path is decoded and normalized by the container, unlike the raw request URI
         String path = request.getServletPath() + (request.getPathInfo() == null ? "" : request.getPathInfo());
+        // only ever over TLS (also behind a proxy that says so); 30 days keeps a mistake recoverable
+        if (request.isSecure()) response.setHeader("Strict-Transport-Security", "max-age=2592000");
         if (path.equals("/admin") || path.startsWith("/admin/") || path.equals("/openapi.yaml")) {
             response.setHeader("Content-Security-Policy", CSP);
             response.setHeader("X-Content-Type-Options", "nosniff");

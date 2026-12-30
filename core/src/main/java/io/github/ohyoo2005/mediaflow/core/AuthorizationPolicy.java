@@ -38,9 +38,10 @@ public final class AuthorizationPolicy {
         static Decision deny(String reason) { return new Decision(false, reason, null); }
     }
 
-    private static final Set<String> SCHEMES = Set.of("http", "https", "rtsp");
+    private static final Set<String> SCHEMES = Set.of("http", "https", "rtsp", "rtmp");
 
     private volatile List<Grant> grants;
+    private volatile boolean httpsRequired;
     private final List<String> blockedKeywords;
     private final Clock clock;
 
@@ -53,6 +54,12 @@ public final class AuthorizationPolicy {
 
     void replaceGrants(List<Grant> next) {
         grants = List.copyOf(next);
+    }
+
+    /** Refuses plain HTTP except to devices inside the home. */
+    public AuthorizationPolicy requireHttps(boolean required) {
+        httpsRequired = required;
+        return this;
     }
 
     public Decision check(String url) {
@@ -85,7 +92,10 @@ public final class AuthorizationPolicy {
                 expired = true;
                 continue;
             }
-            if (scheme.equals("rtsp") && !grant.lan()) return Decision.deny("rtsp_only_for_lan");
+            if ((scheme.equals("rtsp") || scheme.equals("rtmp")) && !grant.lan()) {
+                return Decision.deny("rtsp_only_for_lan");
+            }
+            if (scheme.equals("http") && httpsRequired && !grant.lan()) return Decision.deny("insecure_transport");
             return new Decision(true, "granted", grant);
         }
         return Decision.deny(expired ? "grant_expired" : "no_grant");
