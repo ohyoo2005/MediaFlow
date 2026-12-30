@@ -9,6 +9,7 @@
 | M5 输出 | [规格](specs/M5-outputs.md)：台标、tvg-id、节目单容错/gzip/时移、未匹配报告、按地址族过滤 | 完成 |
 | M6 管理界面 | [规格](specs/M6-admin.md)：授权/来源/频道管理 API（OpenAPI）与 Web 界面、审计、限流 | 完成 |
 | M7 播放链路与 HTTPS | [规格](specs/M7-playback-https-ui.md)：推流稳定性、可选转码、RTMP、全链路 HTTPS、界面改版 | 完成 |
+| M8 开箱即用 | [规格](specs/M8-turnkey.md)：阶段性发布、缺源频道、来源健康、抓取代理、内置 ACME 续期、双击运行、界面设置与重设计 | 进行中 |
 
 对照上游的差距清单见 [UPSTREAM.md](UPSTREAM.md)。
 

@@ -77,6 +77,17 @@ public final class IptvEngine {
 
     public record Unmatched(String name, int count) {}
 
+    /** @param lastSuccess null if it never worked */
+    public record SourceStatus(String id, int failures, Instant lastSuccess, String lastError) {}
+
+    public List<SourceStatus> sourceStatus() {
+        return List.of(new SourceStatus("", 0, null, null));
+    }
+
+    public List<ChannelCatalog.Channel> missing() {
+        return List.of();
+    }
+
     private static final int UNMATCHED_LIMIT = 500;
     private static final int UNMATCHED_NAME_LIMIT = 128;
     private volatile List<Unmatched> unmatched = List.of();

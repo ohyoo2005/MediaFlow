@@ -17,6 +17,7 @@ final class TestOrigin implements AutoCloseable {
 
     final Map<String, byte[]> pages = new ConcurrentHashMap<>();
     volatile boolean stall;
+    final java.util.Set<String> slow = ConcurrentHashMap.newKeySet(); // paths that hang
     final Map<String, String> agents = new ConcurrentHashMap<>(); // path -> last User-Agent
     private final HttpServer server;
     private final SafeFetcher fetcher;
@@ -29,7 +30,7 @@ final class TestOrigin implements AutoCloseable {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", exchange -> {
             try {
-                if (stall) Thread.sleep(60_000);
+                if (stall || slow.contains(exchange.getRequestURI().getPath())) Thread.sleep(60_000);
                 agents.put(exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("User-Agent"));
                 byte[] body = pages.get(exchange.getRequestURI().getPath());
                 if (body == null) {
@@ -71,6 +72,20 @@ final class TestOrigin implements AutoCloseable {
                 new ChannelCatalog(Map.of("g", List.of("Demo")), Map.of()), List.of(sources),
                 new IptvEngine.Settings(selection.mode() == Selection.Mode.QUICK ? 1 : 5, 1, 1, 1, data, selection),
                 Clock.systemDefaultZone());
+    }
+
+    /** One channel per name, each with the stream at "/name.ts". */
+    IptvEngine channels(Path data, String... names) throws IOException {
+        var text = new StringBuilder();
+        for (String name : names) {
+            text.append(name).append(',').append(url("/" + name + ".ts")).append('\n');
+            pages.put("/" + name + ".ts", new byte[100_000]);
+        }
+        pages.put("/channels", text.toString().getBytes(StandardCharsets.UTF_8));
+        return new IptvEngine(policy, fetcher, new Prober(fetcher, Duration.ofSeconds(20), "ffprobe"),
+                new ChannelCatalog(Map.of("g", List.of(names)), Map.of()),
+                List.of(new IptvEngine.Source("list", url("/channels"))),
+                new IptvEngine.Settings(5, 4, 4, 1, data), Clock.systemDefaultZone());
     }
 
     @Override
