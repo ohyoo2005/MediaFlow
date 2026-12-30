@@ -18,26 +18,27 @@ class CertificateMonitor {
     private static final Logger log = LoggerFactory.getLogger(CertificateMonitor.class);
 
     private final CertificateWatch watch;
+    private final HttpsService builtIn;
     private final Clock clock;
 
-    CertificateMonitor(MediaFlowProperties properties, Clock clock, MeterRegistry meters) {
+    CertificateMonitor(MediaFlowProperties properties, HttpsService builtIn, Clock clock, MeterRegistry meters) {
+        this.builtIn = builtIn;
         this.clock = clock;
         String file = properties.tlsCertificate().replaceFirst("^file:", "");
         this.watch = file.isEmpty() ? null : new CertificateWatch(Path.of(file), clock);
-        if (watch != null) {
-            Gauge.builder("mediaflow.tls.certificate.expiry.seconds", this, CertificateMonitor::secondsLeft)
-                    .register(meters);
-        }
+        Gauge.builder("mediaflow.tls.certificate.expiry.seconds", this, CertificateMonitor::secondsLeft)
+                .register(meters);
     }
 
     /** @return null when this server holds no certificate (plain HTTP, or TLS ends at a proxy) */
     CertificateWatch.Status status() {
-        return watch == null ? null : watch.check();
+        return watch != null ? watch.check() : builtIn.status().certificate();
     }
 
     private double secondsLeft() {
-        var expires = watch.check().expiresAt();
-        return expires == null ? Double.NaN : Duration.between(clock.instant(), expires).toSeconds();
+        var status = status();
+        return status == null || status.expiresAt() == null
+                ? Double.NaN : Duration.between(clock.instant(), status.expiresAt()).toSeconds();
     }
 
     @Scheduled(fixedDelay = 12 * 60 * 60 * 1000L)

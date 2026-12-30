@@ -162,6 +162,30 @@ try:
     assert secure.poll() is None
     stop(secure)
 
+    # C1: with a real ACME server (Pebble) the jar orders its certificate and serves it, no restart
+    if "--acme" in sys.argv:
+        issued = pathlib.Path(tempfile.mkdtemp(dir=work))
+        options = ("--server.port=18082", f"--mediaflow.admin-token={TOKEN}",
+                   "--mediaflow.acme-directory=acme://pebble", "--mediaflow.challenge-port=5002",
+                   "--mediaflow.https-port=18444")
+        acme, acme_log = start(issued, "acme.log", *options)
+        running.append(acme)
+        APP = "http://127.0.0.1:18082"
+        wait_for(lambda: '"UP"' in call("/actuator/health"), acme_log, "health")
+        call("/api/v1/settings", "PUT", body={
+            "refreshHours": 6, "fetchProxy": "", "https": True, "domain": "mediaflow.example.org",
+            "email": "owner@example.org", "challenge": "http-01", "dnsProvider": "", "dnsKeyId": "",
+            "dnsSecret": "", "acceptTerms": True})
+        wait_for(lambda: json.loads(call("/api/v1/settings"))["status"]["active"], acme_log, "certificate")
+        first = served_certificate(18444)
+        assert json.loads(call("/api/v1/status"))["tls"]["state"] == "OK", call("/api/v1/status")
+        stop(acme)
+        acme, acme_log = start(issued, "acme-again.log", *options)
+        running.append(acme)
+        wait_for(lambda: served_certificate(18444) == first, acme_log, "stored certificate after a restart")
+        stop(acme)
+        APP = "http://127.0.0.1:18080"
+
     # J1: a second instance must not share the data directory
     second, second_log = start(work, "second.log", "--server.port=18081")
     running.append(second)

@@ -1,7 +1,12 @@
 'use strict';
 // Names come from remote lists: everything is written with textContent, never as HTML.
 const $ = id => document.getElementById(id);
-const TABS = ['overview', 'grants', 'sources', 'channels', 'records'];
+const TABS = ['overview', 'grants', 'sources', 'channels', 'records', 'settings'];
+const FIELDS = {
+  refreshHours: '刷新周期须为 1 到 168 小时', fetchProxy: '代理地址格式应为 http://主机:端口',
+  domain: '域名须是公网域名', email: '邮箱格式不正确', challenge: '验证方式无效', dnsProvider: '请选择 DNS 服务商',
+  dnsKeyId: '请填写 AccessKey ID', dnsSecret: '请填写密钥', acceptTerms: '请先同意服务条款'
+};
 const REASONS = {
   no_grant: '没有授权', grant_expired: '授权已过期', insecure_transport: '公网地址未使用 HTTPS',
   blocked_keyword: '命中屏蔽词', rtsp_only_for_lan: 'RTSP/RTMP 仅限内网', encrypted: '内容已加密',
@@ -33,7 +38,8 @@ async function api(path, method = 'GET', body) {
     const error = new Error(({
       401: '令牌不正确', 403: '请先在配置文件设置 admin-token', 429: '失败次数过多，请一分钟后再试',
       409: '已有任务在运行或配置已被他人修改', 404: '没有正在运行的任务'
-    })[response.status] || (data && data.error) || '请求失败 ' + response.status);
+    })[response.status] || (data && data.error && (FIELDS[data.error.split(':')[0]] || data.error))
+      || '请求失败 ' + response.status);
     error.status = response.status;
     throw error;
   }
@@ -121,26 +127,28 @@ function draw() {
 }
 
 function tile(label, value, note, kind = '') {
-  const node = element('div', '', 'tile ' + kind);
+  const node = element('div', '', 'stat ' + kind);
   node.append(element('span', label, 'label'), element('strong', value), element('span', note, 'note'));
   return node;
 }
 
-function drawStatus(status) {
+function drawStatus(status, missing, sources) {
   const { done, total } = status.progress;
   const report = status.lastReport;
+  const failing = sources.filter(s => s.failures >= 3).length;
   const tiles = [
+    tile('已发布', `${status.streams} 条`, report ? `候选 ${report.candidates} 条` : '尚未刷新', status.streams ? 'good' : 'warn'),
+    tile('缺源频道', String(missing.length), missing.length ? '见下方清单' : '全部有源', missing.length ? 'warn' : 'good'),
+    tile('来源异常', String(failing), '连续失败 3 次以上', failing ? 'bad' : 'good'),
     tile('刷新', status.running ? '进行中' : '空闲',
-      status.running ? `${done} / ${total}` : report ? '上次 ' + new Date(report.finishedAt).toLocaleString('zh-CN') : '尚未完成过'),
-    tile('已发布', `${status.streams} 条`, report ? `候选 ${report.candidates} 条` : '', status.streams ? 'good' : 'warn'),
-    tile('画质检测', status.mediaInspection ? '可用' : 'ffprobe 不可用',
-      status.mediaInspection ? '分辨率与编码' : '请安装 FFmpeg', status.mediaInspection ? 'good' : 'warn'),
-    tile('历史记录', status.historyAvailable ? '正常' : '不可用', '', status.historyAvailable ? 'good' : 'bad')
+      status.running ? `${done} / ${total}` : report ? '上次 ' + new Date(report.finishedAt).toLocaleString('zh-CN') : ''),
+    tile('画质检测', status.mediaInspection ? '可用' : '不可用',
+      status.mediaInspection ? '分辨率与编码' : '请安装 FFmpeg', status.mediaInspection ? 'good' : 'warn')
   ];
+  if (!status.historyAvailable) tiles.push(tile('历史记录', '不可用', '检查磁盘与权限', 'bad'));
   if (status.tls) {
     const [text, kind] = CERTIFICATE[status.tls.state] || [status.tls.state, 'warn'];
-    const until = status.tls.expiresAt ? '到期 ' + new Date(status.tls.expiresAt).toLocaleDateString('zh-CN') : '';
-    tiles.push(tile('TLS 证书', text, until, kind));
+    tiles.push(tile('TLS 证书', text, expiry(status.tls), kind));
   }
   $('status').replaceChildren(...tiles);
   const progress = $('progress');
@@ -150,16 +158,61 @@ function drawStatus(status) {
   $('cancel').hidden = !status.running;
   $('refresh').disabled = status.running;
 
+  $('missing').replaceChildren(...(missing.length
+    ? missing.map(c => element('li', `${c.group} · ${c.name}`)) : [element('li', '没有缺源的频道', 'none')]));
   const reasons = Object.entries(report ? report.rejected : {}).sort((a, b) => b[1] - a[1])
     .map(([reason, count]) => [REASONS[reason] || reason, count]);
   for (const error of report ? report.sourceErrors : []) reasons.unshift(['来源出错：' + error, '—']);
   table('rejected', ['原因', '数量'], reasons, r => [r[0], String(r[1])], '没有被拦截的地址');
 }
 
+function expiry(certificate) {
+  return certificate.expiresAt ? '到期 ' + new Date(certificate.expiresAt).toLocaleDateString('zh-CN') : '';
+}
+
+function drawHttps(status) {
+  const box = $('https-status');
+  const certificate = status.certificate;
+  box.hidden = !certificate;
+  if (!certificate) return;
+  const ok = status.active && !status.lastError && certificate.state === 'OK';
+  box.className = 'alert ' + (ok ? 'good' : 'warn');
+  box.textContent = status.lastError ? '证书未就绪：' + status.lastError
+    : status.active ? `HTTPS 已在端口 ${status.port} 启用，证书${expiry(certificate)}` : '正在申请证书…';
+}
+
+/** Fields that do not apply stay out of the way. */
+function revealFields() {
+  const form = $('settings').elements;
+  $('https-fields').hidden = !form.https.checked;
+  const dns = form.challenge.value === 'dns-01';
+  document.querySelectorAll('.dns').forEach(node => { node.hidden = !dns; });
+}
+
+function drawSettings(settings) {
+  const form = $('settings').elements;
+  for (const name of ['refreshHours', 'fetchProxy', 'domain', 'email', 'challenge', 'dnsKeyId']) {
+    form[name].value = settings[name];
+  }
+  form.dnsProvider.value = settings.dnsProvider || 'aliyun';
+  form.https.checked = settings.https;
+  form.acceptTerms.checked = settings.https;
+  form.dnsSecret.value = '';
+  form.dnsSecret.placeholder = settings.hasDnsSecret ? '已保存，留空表示不修改' : '';
+  revealFields();
+  drawHttps(settings.status);
+}
+
 async function monitor() {
-  const [status, restreams, unmatched, runs, audit] = await Promise.all(
-    [api('status'), api('restreams'), api('unmatched'), api('runs?limit=10'), api('audit?limit=20')]);
-  drawStatus(status);
+  const [status, restreams, unmatched, runs, audit, missing, sources, settings] = await Promise.all(
+    [api('status'), api('restreams'), api('unmatched'), api('runs?limit=10'), api('audit?limit=20'),
+      api('missing'), api('sources/status'), api('settings')]);
+  drawStatus(status, missing, sources);
+  drawHttps(settings.status);
+  table('source-health', ['来源', '状态', '最近成功', '最近错误'], sources,
+    s => [s.id, s.failures ? [`连续失败 ${s.failures} 次`, s.failures >= 3 ? 'bad' : 'warn'] : ['正常', 'good'],
+      s.lastSuccess ? new Date(s.lastSuccess).toLocaleString('zh-CN') : '从未', s.lastError || '无'],
+    '还没有来源');
   table('restreams', ['频道', '状态', '失败次数', '最近错误'], restreams,
     r => [r.channel, r.running ? ['运行中', 'good'] : ['等待重试', 'warn'], String(r.failures), r.lastError || '无'],
     '当前没有转流');
@@ -184,6 +237,7 @@ function select(name, focus) {
     button.setAttribute('aria-selected', String(active));
     button.tabIndex = active ? 0 : -1;
     $('panel-' + tab).hidden = !active;
+    if (active) $('title').textContent = button.textContent;
     if (active && focus) button.focus();
   }
 }
@@ -191,7 +245,7 @@ function select(name, focus) {
 TABS.forEach((tab, i) => {
   $('tab-' + tab).addEventListener('click', () => select(tab));
   $('tab-' + tab).addEventListener('keydown', event => {
-    const target = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[event.key];
+    const target = { ArrowRight: i + 1, ArrowLeft: i - 1, ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: TABS.length - 1 }[event.key];
     if (target === undefined) return;
     event.preventDefault();
     select(TABS[(target + TABS.length) % TABS.length], true);
@@ -200,14 +254,14 @@ TABS.forEach((tab, i) => {
 
 function signedIn(value) {
   $('app').hidden = !value;
-  $('logout').hidden = !value;
-  $('login').hidden = value;
+  $('login-page').hidden = value;
 }
 
 async function load() {
   config = await api('config');
   dirty = false;
   draw();
+  drawSettings(await api('settings'));
   signedIn(true);
   await monitor();
 }
@@ -237,6 +291,7 @@ function onAdd(form, list, build) {
     const fields = Object.fromEntries(new FormData(event.target));
     config[list].push(build(fields));
     event.target.reset();
+    event.target.closest('dialog').close();
     changed();
   });
 }
@@ -245,6 +300,28 @@ onAdd('add-grant', 'grants', f => ({ id: f.id, host: f.host, pathPrefix: f.pathP
 onAdd('add-source', 'sources', f => ({ id: f.id, location: f.location, userAgent: f.userAgent || '' }));
 onAdd('add-channel', 'channels', f => ({ group: f.group, name: f.name,
   aliases: (f.aliases || '').split(/[,，]/).map(a => a.trim()).filter(Boolean) }));
+
+for (const kind of ['grant', 'source', 'channel']) {
+  $('new-' + kind).addEventListener('click', () => $('dlg-' + kind).showModal());
+}
+document.querySelectorAll('dialog .close').forEach(
+  button => button.addEventListener('click', () => button.closest('dialog').close()));
+
+$('settings').addEventListener('change', revealFields);
+$('settings').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target.elements;
+  run(async () => {
+    const saved = await api('settings', 'PUT', {
+      refreshHours: Number(form.refreshHours.value) || 0, fetchProxy: form.fetchProxy.value,
+      https: form.https.checked, domain: form.domain.value, email: form.email.value,
+      challenge: form.challenge.value, dnsProvider: form.challenge.value === 'dns-01' ? form.dnsProvider.value : '',
+      dnsKeyId: form.dnsKeyId.value, dnsSecret: form.dnsSecret.value, acceptTerms: form.acceptTerms.checked
+    });
+    drawSettings(saved);
+    say('设置已保存并生效');
+  });
+});
 
 $('save').addEventListener('click', () => run(async () => {
   const { revision, grants, sources, channels } = config;
@@ -264,4 +341,10 @@ setInterval(() => { if (token && !$('app').hidden) run(monitor); }, 5000);
 $('secure').textContent = location.protocol === 'https:' ? 'HTTPS' : '未加密连接';
 $('secure').className = 'badge ' + (location.protocol === 'https:' ? 'good' : 'warn');
 select('overview');
+// the tray icon passes the token in the fragment, which is never sent to a server; drop it at once
+if (location.hash.startsWith('#token=')) {
+  token = decodeURIComponent(location.hash.slice(7));
+  sessionStorage.setItem('token', token);
+  history.replaceState(null, '', location.pathname);
+}
 if (token) run(load);
