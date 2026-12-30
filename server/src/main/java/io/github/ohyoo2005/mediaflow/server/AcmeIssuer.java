@@ -1,6 +1,7 @@
 package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.AliyunDns;
+import io.github.ohyoo2005.mediaflow.core.AtomicFiles;
 import io.github.ohyoo2005.mediaflow.core.CertificateRenewer;
 import io.github.ohyoo2005.mediaflow.core.CloudflareDns;
 import io.github.ohyoo2005.mediaflow.core.DnsProvider;
@@ -8,13 +9,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringWriter;
-import java.io.Writer;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
+import java.security.Security;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -22,6 +23,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.shredzone.acme4j.AccountBuilder;
 import org.shredzone.acme4j.Authorization;
 import org.shredzone.acme4j.Order;
@@ -37,6 +39,13 @@ import org.shredzone.acme4j.util.KeyPairUtils;
 class AcmeIssuer implements CertificateRenewer.Issuer {
 
     private static final Duration WAIT = Duration.ofMinutes(2);
+
+    // acme4j asks for the Bouncy Castle provider by name when it creates EC keys
+    static {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+    }
 
     private final Path directory;
     private final MediaFlowProperties properties;
@@ -126,17 +135,14 @@ class AcmeIssuer implements CertificateRenewer.Issuer {
         if (Files.exists(file)) {
             try (Reader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 return KeyPairUtils.readKeyPair(in);
+            } catch (IOException | RuntimeException e) {
+                // a damaged account key only costs a new registration; keeping it would block every order
             }
         }
-        Files.createDirectories(directory);
         KeyPair key = KeyPairUtils.createECKeyPair("secp256r1");
-        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-            Files.createFile(file, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
-                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
-        }
-        try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-            KeyPairUtils.writeKeyPair(key, out);
-        }
+        var pem = new StringWriter();
+        KeyPairUtils.writeKeyPair(key, pem);
+        AtomicFiles.writePrivate(file, pem.toString());
         return key;
     }
 
