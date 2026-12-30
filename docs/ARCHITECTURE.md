@@ -2,7 +2,9 @@
 
 ## 模块
 - `core`：纯 Java，无第三方运行时依赖。授权策略、受控抓取、解析、探测、健康记录、排序、导出。
-- `server`：Spring Boot。配置与校验、鉴权、定时任务、HTTP 接口、指标。
+- `server`：Spring Boot。配置与校验、鉴权、定时任务、HTTP 接口、指标、内置 HTTPS 与桌面启动。
+
+续期时机与退避在 `core`（`CertificateRenewer`），ACME 协议用 acme4j 在 `server` 实现。
 
 依赖方向只有 `server → core`。
 
