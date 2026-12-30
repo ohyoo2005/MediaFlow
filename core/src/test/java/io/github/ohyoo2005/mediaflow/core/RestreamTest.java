@@ -57,6 +57,21 @@ class RestreamTest {
     }
 
     @Test
+    void httpStreamsAreReadThroughOurOwnRelayOnly() throws Exception {
+        try (var restreamer = restreamer(ffmpeg("sleep 30"), Restreamer.Video.COPY, 0)) {
+            String relay = "http://127.0.0.1:8080/relay/k";
+            assertNotNull(restreamer.openRelay("k", "http://127.0.0.1:9/live.ts", relay));
+            String command = starts().getFirst();
+            assertTrue(command.contains("-protocol_whitelist http,tcp -i " + relay), command);
+            assertFalse(command.contains(":9/live.ts"), "ffmpeg never sees the upstream address");
+            org.junit.jupiter.api.Assertions.assertThrows(SafeFetcher.Denied.class,
+                    () -> restreamer.openRelay("x", "https://elsewhere.example/live.ts", relay));
+            org.junit.jupiter.api.Assertions.assertThrows(SafeFetcher.Denied.class,
+                    () -> restreamer.openRelay("y", "http://127.0.0.1:9/live.ts", "http://elsewhere.example/r"));
+        }
+    }
+
+    @Test
     void r1_missingFfmpegIsReportedNotThrown() throws Exception {
         try (var restreamer = restreamer(dir.resolve("nope").toString(), Restreamer.Video.COPY, 0)) {
             assertNull(restreamer.open("a", "rtsp://127.0.0.1/cam"));
