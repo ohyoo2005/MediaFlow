@@ -52,7 +52,7 @@ public final class Prober {
 
     public Measurement probe(String url) throws InterruptedException {
         try {
-            if (url.regionMatches(true, 0, "rtsp:", 0, 5)) return probeRtsp(url);
+            if (Restreamer.handles(url)) return probeLive(url);
             var first = fetcher.fetch(url, SAMPLE_LIMIT, timeout);
             if (!isPlaylist(first.body())) {
                 // DASH manifests and web pages may carry DRM we do not inspect
@@ -191,12 +191,15 @@ public final class Prober {
         return new Media(height.find() ? Integer.parseInt(height.group(1)) : 0, codec.find() ? codec.group(1) : "");
     }
 
-    private Measurement probeRtsp(String url) throws IOException, InterruptedException {
+    /** RTSP and RTMP cannot be sampled over the fetcher, so ffprobe connects itself (home devices only). */
+    private Measurement probeLive(String url) throws IOException, InterruptedException {
         fetcher.authorize(url);
         long started = System.nanoTime();
-        var process = new ProcessBuilder(ffprobe, "-v", "error", "-rtsp_transport", "tcp",
-                "-protocol_whitelist", "rtsp,rtp,tcp,udp", "-select_streams", "v:0",
-                "-show_entries", "stream=codec_name,height", "-of", "default=nw=1", url)
+        var command = new ArrayList<>(List.of(ffprobe, "-v", "error"));
+        command.addAll(Restreamer.inputOptions(url));
+        command.addAll(List.of("-select_streams", "v:0", "-show_entries", "stream=codec_name,height",
+                "-of", "default=nw=1", url));
+        var process = new ProcessBuilder(command)
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
             if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) return Measurement.fail("timeout");
