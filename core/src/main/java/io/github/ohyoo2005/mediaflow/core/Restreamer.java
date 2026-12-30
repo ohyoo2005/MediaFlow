@@ -44,6 +44,7 @@ public final class Restreamer implements AutoCloseable {
 
     private record Failure(int count, long retryAt, String reason) {}
 
+    private static final String RELAY = "http://127.0.0.1:";
     private static final String LOG = "ffmpeg.log";
     private static final long FIRST_PAUSE = 5_000;
     private static final long LONGEST_PAUSE = 60_000;
@@ -84,15 +85,32 @@ public final class Restreamer implements AutoCloseable {
 
     /** The protocol whitelist keeps a hostile server from steering ffmpeg to files or other protocols. */
     static List<String> inputOptions(String url) {
-        return url.regionMatches(true, 0, "rtsp:", 0, 5)
-                ? List.of("-rtsp_transport", "tcp", "-protocol_whitelist", "rtsp,rtp,tcp,udp")
-                : List.of("-protocol_whitelist", "rtmp,tcp");
+        if (url.regionMatches(true, 0, "rtsp:", 0, 5)) {
+            return List.of("-rtsp_transport", "tcp", "-protocol_whitelist", "rtsp,rtp,tcp,udp");
+        }
+        return List.of("-protocol_whitelist", url.startsWith(RELAY) ? "http,tcp" : "rtmp,tcp");
     }
 
     /** @return the directory holding index.m3u8, or null when at capacity or waiting after a failure */
     public synchronized Path open(String key, String url) throws IOException {
         fetcher.authorize(url);
         if (!handles(url)) throw new SafeFetcher.Denied("restream_is_rtsp_only");
+        return start(key, url);
+    }
+
+    /**
+     * Repackages an HTTP stream for browsers. FFmpeg reads it from this service, which fetches the
+     * source with every redirect authorized; FFmpeg itself would follow redirects anywhere.
+     *
+     * @param relay an address of this service on the loopback interface
+     */
+    public synchronized Path openRelay(String key, String source, String relay) throws IOException {
+        fetcher.authorize(source);
+        if (!relay.startsWith(RELAY)) throw new SafeFetcher.Denied("relay_must_be_local");
+        return start(key, relay);
+    }
+
+    private Path start(String key, String url) throws IOException {
         Path directory = root.resolve(key).normalize();
         if (!directory.startsWith(root) || directory.equals(root)) throw new SafeFetcher.Denied("invalid_key");
         var session = sessions.get(key);
