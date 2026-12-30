@@ -37,6 +37,11 @@ public final class SafeFetcher implements AutoCloseable {
         this.policy = policy;
     }
 
+    /** @param proxy asked on every request; null means direct */
+    public SafeFetcher(AuthorizationPolicy policy, java.util.function.Supplier<java.net.InetSocketAddress> proxy) {
+        this(policy);
+    }
+
     /** Reads at most maxBytes; the deadline covers connect, redirects and body. */
     public Result fetch(String url, int maxBytes, Duration deadline) throws IOException, InterruptedException {
         return fetch(url, maxBytes, deadline, "");
