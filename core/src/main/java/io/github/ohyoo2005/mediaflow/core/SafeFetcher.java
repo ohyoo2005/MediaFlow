@@ -27,19 +27,47 @@ public final class SafeFetcher implements AutoCloseable {
     }
 
     private final AuthorizationPolicy policy;
-    private final HttpClient client = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(5))
-            .build();
+    private final HttpClient client;
     private final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public SafeFetcher(AuthorizationPolicy policy) {
-        this.policy = policy;
+        this(policy, () -> null);
     }
 
     /** @param proxy asked on every request; null means direct */
     public SafeFetcher(AuthorizationPolicy policy, java.util.function.Supplier<java.net.InetSocketAddress> proxy) {
-        this(policy);
+        this.policy = policy;
+        this.client = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(Duration.ofSeconds(5))
+                .proxy(new Route(proxy))
+                .build();
+    }
+
+    /** Home devices are always reached directly; everything else through the proxy, if one is set. */
+    private final class Route extends java.net.ProxySelector {
+        private final java.util.function.Supplier<java.net.InetSocketAddress> proxy;
+
+        Route(java.util.function.Supplier<java.net.InetSocketAddress> proxy) {
+            this.proxy = proxy;
+        }
+
+        @Override
+        public java.util.List<java.net.Proxy> select(URI uri) {
+            var decision = policy.check(uri.toString());
+            if (decision.allowed() && decision.grant().lan()) return java.util.List.of(java.net.Proxy.NO_PROXY);
+            var address = proxy.get();
+            if (address != null) {
+                return java.util.List.of(new java.net.Proxy(java.net.Proxy.Type.HTTP, address));
+            }
+            var system = java.net.ProxySelector.getDefault();
+            return system == null ? java.util.List.of(java.net.Proxy.NO_PROXY) : system.select(uri);
+        }
+
+        @Override
+        public void connectFailed(URI uri, java.net.SocketAddress address, IOException failure) {
+            // the request itself reports the failure
+        }
     }
 
     /** Reads at most maxBytes; the deadline covers connect, redirects and body. */
