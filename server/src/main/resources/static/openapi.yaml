@@ -101,6 +101,27 @@ paths:
         '200': {description: OK}
         '400': {description: the message names the field}
         '401': {description: missing or wrong token}
+  /api/v1/system:
+    get:
+      summary: Whether set-up is needed, start at sign-in, player and playlist addresses
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/system/autostart:
+    put:
+      summary: Start the desktop application when the user signs in
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+        '409': {description: not running as a desktop application}
+  /api/v1/import/preview:
+    post:
+      summary: Show the channels and hosts of a list (by url, or uploaded content) without configuring anything
+      responses:
+        '200': {description: OK}
+        '400': {description: no channels, refused address or too large}
+        '401': {description: missing or wrong token}
+        '502': {description: the list could not be read}
   /api/v1/refresh:
     post:
       summary: Start a refresh (202, or 409 while one runs)

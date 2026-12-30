@@ -2,14 +2,18 @@ package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.AuditLog;
 import io.github.ohyoo2005.mediaflow.core.AuthorizationPolicy;
+import io.github.ohyoo2005.mediaflow.core.Autostart;
+import io.github.ohyoo2005.mediaflow.core.BundledTools;
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.ChannelFiles;
 import io.github.ohyoo2005.mediaflow.core.ConfigService;
 import io.github.ohyoo2005.mediaflow.core.DataDirectoryLock;
+import io.github.ohyoo2005.mediaflow.core.Desktop;
 import io.github.ohyoo2005.mediaflow.core.GuideStore;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.ManagedConfigStore;
+import io.github.ohyoo2005.mediaflow.core.PlaybackProxy;
 import io.github.ohyoo2005.mediaflow.core.Prober;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
 import io.github.ohyoo2005.mediaflow.core.RunStore;
@@ -38,6 +42,23 @@ public class MediaFlowApplication {
     public static void main(String[] args) {
         if (Launcher.desktop(args)) Launcher.run(args);
         else SpringApplication.run(MediaFlowApplication.class, args);
+    }
+
+    /** The application packages carry FFmpeg next to the jar. */
+    private static String tool(String configured) {
+        return BundledTools.locate(configured,
+                Desktop.jarDirectory(System.getProperty("java.class.path")).orElse(null));
+    }
+
+    @Bean
+    PlaybackProxy playbackProxy(SafeFetcher fetcher) {
+        return new PlaybackProxy(fetcher, "/play/r/", 20_000);
+    }
+
+    @Bean
+    Autostart autostart() {
+        return new Autostart(System.getProperty("os.name"), System.getenv(),
+                Path.of(System.getProperty("user.home")));
     }
 
     @Bean
@@ -127,8 +148,9 @@ public class MediaFlowApplication {
                       Restreamer restreamer, SourceFetcher sources) throws IOException {
         var settings = new IptvEngine.Settings(p.streamsPerChannel(), p.concurrency(), p.perHost(),
                 p.minKilobytesPerSecond(), p.dataDirectory(), p.selection());
-        var engine = new IptvEngine(policy, fetcher, new Prober(fetcher, p.probeTimeout(), p.ffprobe()),
-                catalog, base.sources(), settings, clock).sourcesVia(sources.fetcher());
+        var engine = new IptvEngine(policy, fetcher, new Prober(fetcher, p.probeTimeout(), tool(p.ffprobe())),
+                catalog, base.sources(), settings, clock).sourcesVia(sources.fetcher())
+                .relaxSpeedWhenEmpty(p.relaxSpeed());
         // running restreams may belong to what was just revoked; they restart on demand if still allowed
         config.attach(engine, () -> restreamer.stopIdle(Duration.ofMillis(-1)));
         return engine;
@@ -154,6 +176,6 @@ public class MediaFlowApplication {
         // the lock comes first: starting removes left-over segments, which must not be a running instance's
         var options = new Restreamer.Options(p.restreamVideo(), p.restreamMaxHeight(),
                 Restreamer.Options.defaults().stallTimeout());
-        return new Restreamer(fetcher, p.ffmpeg(), p.dataDirectory().resolve("hls"), p.maxRestreams(), clock, options);
+        return new Restreamer(fetcher, tool(p.ffmpeg()), p.dataDirectory().resolve("hls"), p.maxRestreams(), clock, options);
     }
 }

@@ -60,7 +60,11 @@ public record MediaFlowProperties(
         @DefaultValue("80") @Min(1) @Max(65535) int challengePort,
         @DefaultValue("acme://letsencrypt.org") @NotBlank String acmeDirectory,
         @DefaultValue("60s") Duration dnsPropagation,
-        @DefaultValue("true") boolean redirectHttp) {
+        @DefaultValue("true") boolean redirectHttp,
+        @DefaultValue("false") boolean relaxSpeed,
+        @DefaultValue("false") boolean showUpdateTime,
+        @DefaultValue("true") boolean sourceGuides,
+        @DefaultValue("false") boolean generateAdminToken) {
 
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);

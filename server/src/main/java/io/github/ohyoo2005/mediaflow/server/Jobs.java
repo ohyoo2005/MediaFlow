@@ -111,7 +111,9 @@ public class Jobs {
 
     private void refreshEpg() throws InterruptedException {
         var documents = new ArrayList<byte[]>();
-        for (String url : properties.epgSources()) {
+        var urls = new java.util.LinkedHashSet<>(properties.epgSources());
+        if (properties.sourceGuides()) urls.addAll(engine.sourceGuides());
+        for (String url : urls) {
             try {
                 var result = fetcher.fetch(url, 16 * 1024 * 1024, Duration.ofSeconds(60));
                 if (!result.truncated()) documents.add(result.body());
