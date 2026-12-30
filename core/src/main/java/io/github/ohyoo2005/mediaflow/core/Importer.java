@@ -5,6 +5,7 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -54,6 +55,30 @@ public final class Importer {
         return new Preview(List.copyOf(channels.values()),
                 hosts.entrySet().stream().map(e -> new Host(e.getKey(), e.getValue(), isHome(e.getKey()))).toList(),
                 SourceParser.guides(content));
+    }
+
+    private static final String SCHEME = "import:";
+
+    /** Keeps an uploaded list in the data directory. @return the source location naming it */
+    public static String store(Path data, String content) throws IOException {
+        preview(content);
+        String id = Ids.of(content);
+        AtomicFiles.write(data.resolve("imports").resolve(id + ".m3u"), content);
+        return SCHEME + id;
+    }
+
+    static boolean isStored(String location) {
+        return location.startsWith(SCHEME);
+    }
+
+    static boolean validStored(String location) {
+        return location.matches(SCHEME + "[0-9a-f]{16,64}");
+    }
+
+    /** The name is checked, so a location can never reach outside the upload directory. */
+    static Path resolve(Path data, String location) throws IOException {
+        if (!validStored(location)) throw new IOException("not an uploaded list");
+        return data.resolve("imports").resolve(location.substring(SCHEME.length()) + ".m3u");
     }
 
     /** Group per channel name, from group-title attributes or "name,#genre#" lines. */

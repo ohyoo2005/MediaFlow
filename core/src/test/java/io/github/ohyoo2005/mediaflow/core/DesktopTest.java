@@ -14,12 +14,31 @@ class DesktopTest {
     @TempDir Path dir;
 
     @Test
-    void d1_dataLivesBesideTheJarWhereverItIsStarted() throws Exception {
+    void theJarsDirectoryIsKnownOnlyWhenStartedFromASingleJar() throws Exception {
         Path jar = Files.writeString(dir.resolve("mediaflow.jar"), "x");
-        assertEquals(dir, Desktop.home(jar.toString(), Path.of("/nowhere")));
-        // not started from a single jar: an IDE or a test
-        assertEquals(Path.of("/u/.mediaflow"), Desktop.home("a.jar:b.jar".replace(':',
-                java.io.File.pathSeparatorChar), Path.of("/u")));
+        assertEquals(dir, Desktop.jarDirectory(jar.toString()).orElseThrow());
+        assertTrue(Desktop.jarDirectory("a.jar" + java.io.File.pathSeparator + "b.jar").isEmpty());
+        assertTrue(Desktop.jarDirectory("classes").isEmpty());
+    }
+
+    @Test
+    void theStartCommandFollowsHowTheApplicationWasStarted() {
+        assertEquals(java.util.List.of("/opt/MediaFlow/bin/MediaFlow", "--background"),
+                Desktop.startCommand("/opt/MediaFlow/bin/MediaFlow", "/jre/bin/java", "/x/mediaflow.jar"));
+        assertEquals(java.util.List.of("/jre/bin/javaw", "-jar", "/x/mediaflow.jar", "--background"),
+                Desktop.startCommand(null, "/jre/bin/javaw", "/x/mediaflow.jar"));
+    }
+
+    @Test
+    void aBusyPortIsAvoidedAndTheChoiceIsRemembered() throws Exception {
+        try (var busy = new java.net.ServerSocket(0)) {
+            int taken = busy.getLocalPort();
+            int chosen = Desktop.port(dir, taken);
+            assertTrue(chosen != taken && chosen > 0);
+            assertEquals(chosen, Desktop.port(dir, taken), "devices keep the same address next time");
+        }
+        Files.writeString(dir.resolve("port"), "banana");
+        assertTrue(Desktop.port(dir, 18000) >= 18000);
     }
 
     @Test
@@ -30,6 +49,7 @@ class DesktopTest {
         assertFalse(Desktop.wanted(null, false, false, new String[] {"--server.port=1"}), "scripted");
         assertFalse(Desktop.wanted("false", false, false, new String[0]));
         assertTrue(Desktop.wanted("true", false, true, new String[0]));
+        assertTrue(Desktop.wanted(null, false, false, new String[] {"--background"}), "started at sign-in");
     }
 
     @Test

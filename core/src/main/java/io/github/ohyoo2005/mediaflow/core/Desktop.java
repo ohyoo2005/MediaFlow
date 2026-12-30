@@ -2,11 +2,13 @@ package io.github.ohyoo2005.mediaflow.core;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -15,23 +17,48 @@ public final class Desktop {
 
     private Desktop() {}
 
-    /** The jar's own directory if it can be written to, else a directory in the user's home. */
-    public static Path home(String classPath, Path userHome) {
-        if (!classPath.contains(File.pathSeparator) && classPath.endsWith(".jar")) {
-            Path directory = Path.of(classPath).toAbsolutePath().getParent();
-            if (Files.isWritable(directory)) return directory;
-        }
-        return userHome.resolve(".mediaflow");
+    /** Where the application jar is, if this process was started from a single jar. */
+    public static Optional<Path> jarDirectory(String classPath) {
+        return !classPath.contains(File.pathSeparator) && classPath.endsWith(".jar")
+                ? Optional.of(Path.of(classPath).toAbsolutePath().getParent()) : Optional.empty();
     }
 
     /**
      * A double-click passes no arguments and has no terminal; services have no screen.
+     * {@code --background} is how the sign-in entry starts it.
      *
      * @param override "true" or "false" to decide explicitly, else null
      */
     public static boolean wanted(String override, boolean headless, boolean terminal, String[] args) {
         if (override != null) return Boolean.parseBoolean(override);
-        return !headless && !terminal && args.length == 0;
+        boolean plain = args.length == 0 || (args.length == 1 && args[0].equals("--background"));
+        return !headless && !terminal && plain;
+    }
+
+    /** @param appPath the launcher of an application package, or null when a Java runtime runs the jar */
+    public static List<String> startCommand(String appPath, String java, String jar) {
+        return appPath != null ? List.of(appPath, "--background") : List.of(java, "-jar", jar, "--background");
+    }
+
+    /** The preferred port, or the next free one; remembered so that devices keep a working address. */
+    public static int port(Path data, int preferred) throws IOException {
+        Path file = data.resolve("port");
+        int first = preferred;
+        if (Files.exists(file)) {
+            String text = Files.readString(file, StandardCharsets.UTF_8).strip();
+            if (text.matches("\\d{1,5}") && Integer.parseInt(text) <= 65535) first = Integer.parseInt(text);
+        }
+        for (int candidate : new int[] {first, preferred, preferred + 1, preferred + 2, preferred + 3, preferred + 4, 0}) {
+            if (candidate > 65535) continue;
+            try (var socket = new ServerSocket(candidate)) {
+                int chosen = socket.getLocalPort();
+                AtomicFiles.write(file, Integer.toString(chosen));
+                return chosen;
+            } catch (IOException busy) {
+                // try the next one
+            }
+        }
+        throw new IOException("no free port");
     }
 
     private static Path tokenFile(Path data) {

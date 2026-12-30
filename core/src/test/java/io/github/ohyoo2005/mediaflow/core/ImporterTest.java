@@ -54,4 +54,28 @@ class ImporterTest {
             assertThrows(IllegalArgumentException.class, () -> Importer.fetch("file:///etc/passwd", true));
         }
     }
+
+    @Test
+    void anUploadedListBecomesASourceThatCannotNameOtherFiles(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        String location = Importer.store(dir, "One,https://live.example.org/1\n");
+        assertTrue(location.matches("import:[0-9a-f]{16,64}"), location);
+        assertEquals("One,https://live.example.org/1\n",
+                java.nio.file.Files.readString(Importer.resolve(dir, location)));
+        new ManagedConfig(0, List.of(), List.of(new IptvEngine.Source("a", location)), List.of()).validate();
+        for (String bad : List.of("import:../managed", "import:", "/etc/passwd", "file:///etc/passwd")) {
+            assertThrows(IllegalArgumentException.class, () -> new ManagedConfig(0, List.of(),
+                    List.of(new IptvEngine.Source("a", bad)), List.of()).validate(), bad);
+        }
+    }
+
+    @Test
+    void anUploadedListIsReadByTheEngine(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        try (var origin = new TestOrigin()) {
+            String location = Importer.store(dir, "Demo," + origin.url("/a.ts") + "\n");
+            var engine = origin.engine(dir, "ffprobe", Selection.defaults(), new IptvEngine.Source("up", location));
+            var report = engine.refresh();
+            assertEquals(1, report.published(), report.toString());
+        }
+    }
 }
