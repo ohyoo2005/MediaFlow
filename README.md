@@ -5,31 +5,34 @@ Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址
 
 ## 快速开始
 
-### 直接运行 jar（需要 Java 25+）
-从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载 `mediaflow.jar`（首个版本发布前请自行 `mvn package`，产物在 `server/target/`）：
+### 双击运行（需要 Java 25+）
+1. 从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载 `mediaflow.jar`（首个版本发布前请自行 `mvn package`，产物在 `server/target/`），放进一个单独的可写文件夹。
+2. 双击运行。首次启动会生成管理令牌、打开浏览器并自动登录；托盘菜单里可以打开页面、复制令牌、退出。再次双击只打开页面。
+3. 在页面里添加授权、来源和频道；在“设置”里调整刷新周期、抓取代理与 HTTPS。
+
+数据写在 jar 旁的 `data/`（目录不可写时改用 `~/.mediaflow/data`），日志是 `data/mediaflow.log`。
+程序运行期间会定时刷新信号源、自动续期证书；关机或退出后不会执行，开机自启需自行设置。
+RTSP/RTMP 转流需要 ffmpeg 与 ffprobe，HTTP 流的分辨率与编码过滤需要 ffprobe；jar 内不含它们。
+
+### 命令行 / 服务器
 ```bash
 mkdir -p config && cp mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 java -jar mediaflow.jar
 ```
-`config/` 与 `data/` 相对**当前目录**，请固定在同一目录启动。RTSP/RTMP 源需要 ffmpeg/ffprobe；HTTP 流的分辨率与编码过滤需要 ffprobe（缺少时照常发布，状态里 `mediaInspection=false`）。Docker 镜像已内置。
+此方式下 `config/` 与 `data/` 相对**当前目录**。管理界面在 `http://<地址>:8080/admin/`，需要在配置里设置 `admin-token`；未设置时使用 `data/admin-token`（若存在）。
 
 ### Docker
 ```bash
 cp config/mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 docker compose up -d --build
 ```
-### 管理界面
-在配置文件里设置 `admin-token`，然后打开 `http://<地址>:8080/admin/`。界面上可添加授权、来源和频道，保存后立即生效。接口说明见 `/openapi.yaml`。
-界面分为概览、授权、来源、频道、记录五页，手机上可用，支持深色模式。
+镜像内置 FFmpeg。
 
 ### HTTPS
 - **接入**：公网来源与直播地址必须是 HTTPS（`mediaflow.require-https`，默认开启）；`lan: true` 的家庭设备不受此限。证书校验不可关闭。
-- **对外**（二选一，详见[运维](docs/OPERATIONS.md#https)）：
-  - Caddy 自动签发并续期 Let's Encrypt 证书：`MEDIAFLOW_DOMAIN=tv.example.org docker compose -f compose.yml -f compose.tls.yml up -d --build`
-  - 已有 ACME 客户端时：`java -jar mediaflow.jar --spring.profiles.active=tls`（端口 8443，续期后热加载）
+- **对外**：在“设置”里填域名与邮箱即可自动申请、续期 Let's Encrypt 证书（端口 8443）。HTTP-01 验证需要公网能访问 80 端口；家庭宽带通常不行，改用 DNS-01（阿里云或 Cloudflare）。证书生效后，其他设备的 HTTP 请求会跳转到 `https://域名:8443`，所以家里要能解析并访问这个域名。详见[运维](docs/OPERATIONS.md#https)。
 
-默认配置（不启用以上任一方式）仍是 8080 端口的 HTTP，只适合可信的家庭内网。
-
+默认不启用 HTTPS，此时 8080 端口是明文 HTTP，只适合可信的家庭内网。
 不配置授权清单时播放列表为空，这是预期行为。
 
 ## 接口
@@ -39,6 +42,8 @@ docker compose up -d --build
 | `GET /epg.xml.gz`、`/logos/{频道id}` | 同播放列表；`/playlist.*?ip=4` 或 `6` 按地址族过滤 |
 | `GET /api/v1/unmatched` | 同管理接口 |
 | `GET /api/v1/restreams` | 同管理接口 |
+| `GET /api/v1/missing`、`/api/v1/sources/status` | 同管理接口 |
+| `GET`/`PUT /api/v1/settings` | 同管理接口 |
 | `GET /api/v1/status`、`GET /api/v1/runs[/{id}]`、`POST`/`DELETE /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置时仅本机 |
 | `GET /actuator/health` | 无 |
 | `GET /actuator/prometheus`、`/actuator/info` | 同管理接口 |

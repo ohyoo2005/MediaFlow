@@ -1,6 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+### Added (M8)
+- 双击运行：数据放在 jar 旁、首次启动生成令牌、打开浏览器、托盘菜单
+- 内置 ACME：HTTP-01 与 DNS-01（阿里云、Cloudflare）、ARI、自动续期与热换证
+- 界面“设置”与 `/api/v1/settings`：刷新周期、抓取代理、HTTPS
+- 频道测完即发布；缺源频道与来源健康（`/api/v1/missing`、`/api/v1/sources/status`）
+### Changed (M8)
+- 管理界面按 Ant Design 规范重做：登录页、侧边导航、统计卡片、弹窗表单
+- 证书生效后，非本机的 HTTP 请求跳转到 HTTPS（`mediaflow.redirect-http`）
 ### Changed
 - **不兼容**：公网授权下的 HTTP 地址默认拒绝（`mediaflow.require-https`）
 - 管理界面改版：分页、自适应、深色模式

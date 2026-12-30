@@ -55,7 +55,12 @@ public record MediaFlowProperties(
         @DefaultValue("true") boolean requireHttps,
         @DefaultValue("copy") Restreamer.Video restreamVideo,
         @DefaultValue("0") @Min(0) @Max(4320) int restreamMaxHeight,
-        @DefaultValue("") String tlsCertificate) {
+        @DefaultValue("") String tlsCertificate,
+        @DefaultValue("8443") @Min(1) @Max(65535) int httpsPort,
+        @DefaultValue("80") @Min(1) @Max(65535) int challengePort,
+        @DefaultValue("acme://letsencrypt.org") @NotBlank String acmeDirectory,
+        @DefaultValue("60s") Duration dnsPropagation,
+        @DefaultValue("true") boolean redirectHttp) {
 
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);
