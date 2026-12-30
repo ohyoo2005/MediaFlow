@@ -3,74 +3,134 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>MediaFlow 管理</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <h1>MediaFlow 管理</h1>
-  <p id="message" role="status"></p>
+  <header class="topbar">
+    <div class="wrap">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>MediaFlow</h1>
+      <span id="secure" class="badge"></span>
+      <button id="logout" type="button" class="ghost" hidden>退出</button>
+    </div>
+  </header>
 
-  <form id="login">
-    <label>管理令牌 <input id="token" type="password" autocomplete="current-password" required></label>
-    <button>进入</button>
-  </form>
+  <p id="message" role="status" aria-live="polite"></p>
 
-  <main id="app" hidden>
-    <section>
-      <h2>状态</h2>
-      <p id="status"></p>
-      <button id="refresh" type="button">立即刷新</button>
-      <button id="cancel" type="button">取消刷新</button>
-      <button id="logout" type="button">退出</button>
-    </section>
+  <div class="wrap">
+    <form id="login" class="card login">
+      <h2>进入管理</h2>
+      <p class="hint">令牌是配置文件中的 <code>mediaflow.admin-token</code>。</p>
+      <label class="field">管理令牌
+        <input id="token" type="password" autocomplete="current-password" required></label>
+      <button class="primary">进入</button>
+    </form>
 
-    <section>
-      <h2>授权</h2>
-      <p class="hint">只有授权清单内的地址才会被抓取和发布。请写明真实依据，软件无法替你核实。</p>
-      <table id="grants"></table>
-      <form id="add-grant" class="add">
-        <input name="id" placeholder="id" required>
-        <input name="host" placeholder="主机名或 IP" required>
-        <input name="pathPrefix" placeholder="路径前缀（可空）">
-        <input name="basis" placeholder="授权依据" required>
-        <label>有效期至 <input name="validUntil" type="date"></label>
-        <label><input name="lan" type="checkbox"> 家庭内网</label>
-        <button>添加</button>
-      </form>
-    </section>
+    <main id="app" hidden>
+      <div class="tabs" role="tablist" aria-label="管理分区">
+        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview">概览</button>
+        <button type="button" role="tab" id="tab-grants" aria-controls="panel-grants">授权</button>
+        <button type="button" role="tab" id="tab-sources" aria-controls="panel-sources">来源</button>
+        <button type="button" role="tab" id="tab-channels" aria-controls="panel-channels">频道</button>
+        <button type="button" role="tab" id="tab-records" aria-controls="panel-records">记录</button>
+      </div>
 
-    <section>
-      <h2>来源</h2>
-      <table id="sources"></table>
-      <form id="add-source" class="add">
-        <input name="id" placeholder="id" required>
-        <input name="location" type="url" placeholder="http(s) 列表地址" required>
-        <input name="userAgent" placeholder="User-Agent（可空）">
-        <button>添加</button>
-      </form>
-    </section>
+      <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+        <div id="status" class="tiles"></div>
+        <progress id="progress" max="1" value="0" aria-label="刷新进度" hidden></progress>
+        <div class="actions">
+          <button id="refresh" type="button" class="primary">立即刷新</button>
+          <button id="cancel" type="button">取消刷新</button>
+        </div>
+        <section class="card">
+          <h2>实时转流</h2>
+          <p class="hint">RTSP / RTMP 仅在有设备观看时运行。</p>
+          <table id="restreams"></table>
+        </section>
+        <section class="card">
+          <h2>上次刷新的拦截原因</h2>
+          <table id="rejected"></table>
+        </section>
+      </div>
 
-    <section>
-      <h2>频道</h2>
-      <table id="channels"></table>
-      <form id="add-channel" class="add">
-        <input name="group" placeholder="分组" required>
-        <input name="name" placeholder="频道名" required>
-        <input name="aliases" placeholder="别名，逗号分隔">
-        <button>添加</button>
-      </form>
-    </section>
+      <div role="tabpanel" id="panel-grants" aria-labelledby="tab-grants" hidden>
+        <section class="card">
+          <h2>授权清单</h2>
+          <p class="hint">只有清单内的地址才会被抓取和发布。请写明真实依据，软件无法替你核实。公网地址必须使用 HTTPS。</p>
+          <p id="file-note" class="hint"></p>
+          <table id="grants"></table>
+        </section>
+        <section class="card">
+          <h2>添加授权</h2>
+          <form id="add-grant" class="add">
+            <label class="field">标识<input name="id" required></label>
+            <label class="field">主机名或 IP<input name="host" required></label>
+            <label class="field">路径前缀（可空）<input name="pathPrefix"></label>
+            <label class="field">授权依据<input name="basis" required></label>
+            <label class="field">有效期至（可空）<input name="validUntil" type="date"></label>
+            <label class="check"><input name="lan" type="checkbox"> 家庭内网设备</label>
+            <button class="primary">添加</button>
+          </form>
+        </section>
+      </div>
 
-    <p class="save">
-      <button id="save" type="button">保存修改</button>
-      <button id="reload" type="button">放弃修改</button>
-      <span id="file-note" class="hint"></span>
-    </p>
+      <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" hidden>
+        <section class="card">
+          <h2>来源</h2>
+          <table id="sources"></table>
+        </section>
+        <section class="card">
+          <h2>添加来源</h2>
+          <form id="add-source" class="add">
+            <label class="field">标识<input name="id" required></label>
+            <label class="field wide">列表地址<input name="location" type="url" placeholder="https://…" required></label>
+            <label class="field">User-Agent（可空）<input name="userAgent"></label>
+            <button class="primary">添加</button>
+          </form>
+        </section>
+      </div>
 
-    <section><h2>未匹配的名称</h2><table id="unmatched"></table></section>
-    <section><h2>最近任务</h2><table id="runs"></table></section>
-    <section><h2>审计</h2><table id="audit"></table></section>
-  </main>
+      <div role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" hidden>
+        <section class="card">
+          <h2>频道</h2>
+          <table id="channels"></table>
+        </section>
+        <section class="card">
+          <h2>添加频道</h2>
+          <form id="add-channel" class="add">
+            <label class="field">分组<input name="group" required></label>
+            <label class="field">频道名<input name="name" required></label>
+            <label class="field wide">别名（逗号分隔，可空）<input name="aliases"></label>
+            <button class="primary">添加</button>
+          </form>
+        </section>
+        <section class="card">
+          <h2>未匹配的名称</h2>
+          <p class="hint">来源里出现、但没有频道认领的名称。</p>
+          <table id="unmatched"></table>
+        </section>
+      </div>
+
+      <div role="tabpanel" id="panel-records" aria-labelledby="tab-records" hidden>
+        <section class="card">
+          <h2>最近任务</h2>
+          <table id="runs"></table>
+        </section>
+        <section class="card">
+          <h2>审计</h2>
+          <table id="audit"></table>
+        </section>
+      </div>
+
+      <div id="savebar" class="savebar" hidden>
+        <span>有未保存的修改</span>
+        <button id="reload" type="button">放弃修改</button>
+        <button id="save" type="button" class="primary">保存修改</button>
+      </div>
+    </main>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>
