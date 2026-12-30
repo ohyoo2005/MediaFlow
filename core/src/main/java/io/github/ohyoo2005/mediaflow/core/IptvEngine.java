@@ -340,7 +340,11 @@ public final class IptvEngine {
     }
 
     private String read(Source source) throws IOException, InterruptedException {
-        if (!isRemote(source)) return Files.readString(Path.of(source.location()), StandardCharsets.UTF_8);
+        if (!isRemote(source)) {
+            Path file = Importer.isStored(source.location())
+                    ? Importer.resolve(settings.dataDirectory(), source.location()) : Path.of(source.location());
+            return Files.readString(file, StandardCharsets.UTF_8);
+        }
         var result = sourceFetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30), source.userAgent());
         if (result.truncated()) throw new IOException("source incomplete or too large");
         return new String(result.body(), StandardCharsets.UTF_8);
