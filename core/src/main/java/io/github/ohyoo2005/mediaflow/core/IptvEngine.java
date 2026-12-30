@@ -73,6 +73,7 @@ public final class IptvEngine {
         this.clock = clock;
         this.health = new HealthStore(settings.dataDirectory().resolve("health.tsv"), clock);
         loadSnapshot();
+        loadSourceHealth();
     }
 
     public record Unmatched(String name, int count) {}
@@ -80,12 +81,74 @@ public final class IptvEngine {
     /** @param lastSuccess null if it never worked */
     public record SourceStatus(String id, int failures, Instant lastSuccess, String lastError) {}
 
+    /** In source order. Sources are only reported, never switched off. */
     public List<SourceStatus> sourceStatus() {
-        return List.of(new SourceStatus("", 0, null, null));
+        return sources.stream()
+                .map(s -> sourceStates.getOrDefault(s.id(), new SourceStatus(s.id(), 0, null, null)))
+                .toList();
     }
 
+    /** Wanted channels that have nothing to play. */
     public List<ChannelCatalog.Channel> missing() {
-        return List.of();
+        var present = streams().stream().map(Stream::channelId).collect(java.util.stream.Collectors.toSet());
+        return catalog.all().stream().filter(c -> !present.contains(c.id())).toList();
+    }
+
+    private final Map<String, SourceStatus> sourceStates = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private Path sourceHealthFile() {
+        return settings.dataDirectory().resolve("source-health.tsv");
+    }
+
+    private void record(String id, String error) {
+        var old = sourceStates.get(id);
+        var last = old == null ? null : old.lastSuccess();
+        sourceStates.put(id, error == null ? new SourceStatus(id, 0, clock.instant(), null)
+                : new SourceStatus(id, old == null ? 1 : old.failures() + 1, last,
+                        error.replaceAll("[\\t\\r\\n]", " ")));
+    }
+
+    private void saveSourceHealth() throws IOException {
+        var text = new StringBuilder();
+        for (var s : sourceStatus()) {
+            text.append(s.id().replaceAll("[\\t\\r\\n]", " ")).append('\t').append(s.failures()).append('\t')
+                    .append(s.lastSuccess() == null ? 0 : s.lastSuccess().toEpochMilli()).append('\t')
+                    .append(s.lastError() == null ? "" : s.lastError()).append('\n');
+        }
+        AtomicFiles.write(sourceHealthFile(), text.toString());
+    }
+
+    private void loadSourceHealth() throws IOException {
+        if (!Files.exists(sourceHealthFile())) return;
+        for (String line : AtomicFiles.readLenient(sourceHealthFile())) {
+            var parts = line.split("\t", 4);
+            if (parts.length != 4) continue;
+            try {
+                long success = Long.parseLong(parts[2]);
+                sourceStates.put(parts[0], new SourceStatus(parts[0], Integer.parseInt(parts[1]),
+                        success == 0 ? null : Instant.ofEpochMilli(success), parts[3].isEmpty() ? null : parts[3]));
+            } catch (NumberFormatException damaged) {
+                // that source starts over
+            }
+        }
+    }
+
+    /** Makes one finished channel playable while the others are still being measured. */
+    private synchronized void publishEarly(ChannelCatalog.Channel channel,
+                                           Map<String, ChannelCatalog.Channel> candidates,
+                                           Map<String, HealthStore.Health> results) {
+        var own = new LinkedHashMap<String, HealthStore.Health>();
+        results.forEach((url, h) -> {
+            if (candidates.get(url).id().equals(channel.id())) own.put(url, h);
+        });
+        if (own.isEmpty()) return; // the previous entries stay until the refresh has a verdict
+        var ranked = rank(candidates, own);
+        var merged = new ArrayList<Stream>();
+        for (var wanted : catalog.all()) {
+            var from = wanted.id().equals(channel.id()) ? ranked : snapshot;
+            from.stream().filter(s -> s.channelId().equals(wanted.id())).forEach(merged::add);
+        }
+        snapshot = List.copyOf(merged);
     }
 
     private static final int UNMATCHED_LIMIT = 500;
@@ -134,6 +197,8 @@ public final class IptvEngine {
     /** @return null when a refresh is already running */
     public Report refresh() throws IOException, InterruptedException {
         if (!running.compareAndSet(false, true)) return null;
+        var previous = snapshot;
+        boolean completed = false;
         try {
             done.set(0);
             total = 0;
@@ -145,6 +210,7 @@ public final class IptvEngine {
             var logos = new java.util.HashMap<String, String>();
             for (Source source : sources) {
                 Loaded loaded = load(source);
+                record(source.id(), loaded.error());
                 if (loaded.error() != null) errors.add(source.id() + ": " + loaded.error());
                 if (loaded.entries() == null) {
                     incomplete = true;
@@ -178,7 +244,7 @@ public final class IptvEngine {
             var next = rank(candidates, measured);
             // an outage must not wipe a working list; authorization is still enforced by streams()
             // Only transient failures qualify: anything that failed an authorization check is dropped.
-            var survivors = snapshot.stream()
+            var survivors = previous.stream()
                     .filter(s -> TRANSIENT.contains(outcomes.getOrDefault(s.url(), "unreachable")))
                     .toList();
             boolean outage = next.isEmpty() && (!errors.isEmpty() || !candidates.isEmpty());
@@ -190,9 +256,12 @@ public final class IptvEngine {
             families.clear();
             saveSnapshot();
             health.save(incomplete ? null : candidates.keySet());
+            saveSourceHealth();
             lastReport = new Report(clock.instant(), candidates.size(), streams().size(), rejected, errors, keep);
+            completed = true;
             return lastReport;
         } finally {
+            if (!completed) snapshot = previous; // a cancelled or failed refresh leaves no trace
             running.set(false);
         }
     }
@@ -270,6 +339,8 @@ public final class IptvEngine {
         for (String url : order) {
             queues.computeIfAbsent(quick ? candidates.get(url).id() : url, k -> new ArrayList<>()).add(url);
         }
+        var remaining = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        candidates.values().forEach(c -> remaining.computeIfAbsent(c.id(), k -> new AtomicInteger()).incrementAndGet());
         for (var queue : queues.values()) {
             tasks.add(() -> {
                 int good = 0;
@@ -283,6 +354,8 @@ public final class IptvEngine {
                     } else if (probeOne(url, hosts, global, results, failures, outcomes)) {
                         good++;
                     }
+                    var channel = candidates.get(url);
+                    if (remaining.get(channel.id()).decrementAndGet() == 0) publishEarly(channel, candidates, results);
                 }
                 return null;
             });
