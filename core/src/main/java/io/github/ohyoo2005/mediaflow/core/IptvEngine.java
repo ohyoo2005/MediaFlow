@@ -76,6 +76,11 @@ public final class IptvEngine {
         loadSourceHealth();
     }
 
+    /** Sources may need another route (a proxy) than the streams themselves. */
+    public IptvEngine sourcesVia(SafeFetcher other) {
+        return this;
+    }
+
     public record Unmatched(String name, int count) {}
 
     /** @param lastSuccess null if it never worked */
