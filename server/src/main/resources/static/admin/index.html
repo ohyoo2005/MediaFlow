@@ -8,129 +8,138 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="wrap">
-      <span class="mark" aria-hidden="true"></span>
-      <h1>MediaFlow</h1>
-      <span id="secure" class="badge"></span>
-      <button id="logout" type="button" class="ghost" hidden>退出</button>
-    </div>
-  </header>
-
   <p id="message" role="status" aria-live="polite"></p>
 
-  <div class="wrap">
-    <form id="login" class="card login">
-      <h2>进入管理</h2>
-      <p class="hint">令牌是配置文件中的 <code>mediaflow.admin-token</code>。</p>
-      <label class="field">管理令牌
-        <input id="token" type="password" autocomplete="current-password" required></label>
-      <button class="primary">进入</button>
+  <div id="login-page">
+    <form id="login">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>MediaFlow</h1>
+      <p class="hint">家庭直播源管理</p>
+      <label class="field"><span>管理令牌</span><input id="token" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary block">进入</button>
+      <p class="hint">双击启动时，右键托盘图标可复制令牌；否则见配置文件 <code>mediaflow.admin-token</code>。</p>
     </form>
+  </div>
 
-    <main id="app" hidden>
-      <div class="tabs" role="tablist" aria-label="管理分区">
-        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview">概览</button>
-        <button type="button" role="tab" id="tab-grants" aria-controls="panel-grants">授权</button>
-        <button type="button" role="tab" id="tab-sources" aria-controls="panel-sources">来源</button>
-        <button type="button" role="tab" id="tab-channels" aria-controls="panel-channels">频道</button>
-        <button type="button" role="tab" id="tab-records" aria-controls="panel-records">记录</button>
+  <div id="app" class="layout" hidden>
+    <aside>
+      <div class="sider">
+      <div class="brand"><span class="mark" aria-hidden="true"></span><strong>MediaFlow</strong></div>
+      <nav role="tablist" aria-label="管理分区" aria-orientation="vertical">
+        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>概览</span></button>
+        <button type="button" role="tab" id="tab-grants" aria-controls="panel-grants"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.800-1.200-8-4.500-8-9V6z"/><path d="M8.500 12l2.500 2.500 4.500-4.500"/></svg><span>授权</span></button>
+        <button type="button" role="tab" id="tab-sources" aria-controls="panel-sources"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.500 8.500L12 4l4.500 4.500"/><path d="M4 14v5a1 1 0 001 1h14a1 1 0 001-1v-5"/></svg><span>来源</span></button>
+        <button type="button" role="tab" id="tab-channels" aria-controls="panel-channels"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M8 2l4 4 4-4"/></svg><span>频道</span></button>
+        <button type="button" role="tab" id="tab-records" aria-controls="panel-records"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/></svg><span>记录</span></button>
+        <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>设置</span></button>
+      </nav>
       </div>
-
-      <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
-        <div id="status" class="tiles"></div>
+    </aside>
+    <div class="main">
+      <header>
+        <h1 id="title"></h1>
+        <span id="secure" class="badge"></span>
+        <span class="actions">
+          <button id="cancel" type="button" hidden>取消刷新</button>
+          <button id="refresh" type="button">立即刷新</button>
+          <button id="logout" type="button" class="link">退出</button>
+        </span>
+      </header>
+      <main>
+      <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" class="panel" hidden>
+        <div id="status" class="stats"></div>
         <progress id="progress" max="1" value="0" aria-label="刷新进度" hidden></progress>
-        <div class="actions">
-          <button id="refresh" type="button" class="primary">立即刷新</button>
-          <button id="cancel" type="button">取消刷新</button>
-        </div>
         <section class="card">
-          <h2>实时转流</h2>
-          <p class="hint">RTSP / RTMP 仅在有设备观看时运行。</p>
-          <table id="restreams"></table>
-        </section>
-        <section class="card">
-          <h2>上次刷新的拦截原因</h2>
-          <table id="rejected"></table>
+          <div class="card-head"><h2>缺源频道</h2></div>
+          <div class="card-body"><p class="hint">这些频道目前没有任何可播放的来源。</p><ul id="missing" class="tags"></ul></div>
+        </section><section class="card">
+          <div class="card-head"><h2>实时转流</h2></div>
+          <div class="card-body"><p class="hint">RTSP / RTMP 仅在有设备观看时运行。</p><table id="restreams"></table></div>
+        </section><section class="card">
+          <div class="card-head"><h2>上次刷新的拦截原因</h2></div>
+          <div class="card-body"><table id="rejected"></table></div>
         </section>
       </div>
-
-      <div role="tabpanel" id="panel-grants" aria-labelledby="tab-grants" hidden>
-        <section class="card">
-          <h2>授权清单</h2>
-          <p class="hint">只有清单内的地址才会被抓取和发布。请写明真实依据，软件无法替你核实。公网地址必须使用 HTTPS。</p>
-          <p id="file-note" class="hint"></p>
-          <table id="grants"></table>
-        </section>
-        <section class="card">
-          <h2>添加授权</h2>
-          <form id="add-grant" class="add">
-            <label class="field">标识<input name="id" required></label>
-            <label class="field">主机名或 IP<input name="host" required></label>
-            <label class="field">路径前缀（可空）<input name="pathPrefix"></label>
-            <label class="field">授权依据<input name="basis" required></label>
-            <label class="field">有效期至（可空）<input name="validUntil" type="date"></label>
-            <label class="check"><input name="lan" type="checkbox"> 家庭内网设备</label>
-            <button class="primary">添加</button>
-          </form>
+      <div role="tabpanel" id="panel-grants" aria-labelledby="tab-grants" class="panel" hidden>
+        <p id="file-note" class="alert"></p><section class="card">
+          <div class="card-head"><h2>授权清单</h2><button type="button" id="new-grant" class="primary">＋ 新增授权</button></div>
+          <div class="card-body"><p class="hint">只有清单内的地址才会被抓取和发布。请写明真实依据，软件无法替你核实。公网地址必须使用 HTTPS。</p><table id="grants"></table></div>
         </section>
       </div>
-
-      <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" hidden>
+      <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" class="panel" hidden>
         <section class="card">
-          <h2>来源</h2>
-          <table id="sources"></table>
-        </section>
-        <section class="card">
-          <h2>添加来源</h2>
-          <form id="add-source" class="add">
-            <label class="field">标识<input name="id" required></label>
-            <label class="field wide">列表地址<input name="location" type="url" placeholder="https://…" required></label>
-            <label class="field">User-Agent（可空）<input name="userAgent"></label>
-            <button class="primary">添加</button>
-          </form>
+          <div class="card-head"><h2>订阅来源</h2><button type="button" id="new-source" class="primary">＋ 新增来源</button></div>
+          <div class="card-body"><table id="sources"></table></div>
+        </section><section class="card">
+          <div class="card-head"><h2>来源健康</h2></div>
+          <div class="card-body"><p class="hint">连续失败只做提示，不会自动停用。</p><table id="source-health"></table></div>
         </section>
       </div>
-
-      <div role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" hidden>
+      <div role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" class="panel" hidden>
         <section class="card">
-          <h2>频道</h2>
-          <table id="channels"></table>
-        </section>
-        <section class="card">
-          <h2>添加频道</h2>
-          <form id="add-channel" class="add">
-            <label class="field">分组<input name="group" required></label>
-            <label class="field">频道名<input name="name" required></label>
-            <label class="field wide">别名（逗号分隔，可空）<input name="aliases"></label>
-            <button class="primary">添加</button>
-          </form>
-        </section>
-        <section class="card">
-          <h2>未匹配的名称</h2>
-          <p class="hint">来源里出现、但没有频道认领的名称。</p>
-          <table id="unmatched"></table>
+          <div class="card-head"><h2>频道</h2><button type="button" id="new-channel" class="primary">＋ 新增频道</button></div>
+          <div class="card-body"><table id="channels"></table></div>
+        </section><section class="card">
+          <div class="card-head"><h2>未匹配的名称</h2></div>
+          <div class="card-body"><p class="hint">来源里出现、但没有频道认领的名称。</p><table id="unmatched"></table></div>
         </section>
       </div>
-
-      <div role="tabpanel" id="panel-records" aria-labelledby="tab-records" hidden>
+      <div role="tabpanel" id="panel-records" aria-labelledby="tab-records" class="panel" hidden>
         <section class="card">
-          <h2>最近任务</h2>
-          <table id="runs"></table>
-        </section>
-        <section class="card">
-          <h2>审计</h2>
-          <table id="audit"></table>
+          <div class="card-head"><h2>最近任务</h2></div>
+          <div class="card-body"><table id="runs"></table></div>
+        </section><section class="card">
+          <div class="card-head"><h2>审计日志</h2></div>
+          <div class="card-body"><table id="audit"></table></div>
         </section>
       </div>
-
+      <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" class="panel" hidden>
+        <form id="settings" novalidate>
+          <section class="card">
+          <div class="card-head"><h2>信号源更新</h2></div>
+          <div class="card-body"><div class="fields"><label class="field "><span>自动刷新周期（小时）</span><input name="refreshHours" type="number" min="1" max="168"></label><label class="field wide"><span>抓取代理（可空）</span><input name="fetchProxy" placeholder="http://127.0.0.1:7890"><small>仅用于订阅源和节目单；内网地址直连。</small></label></div></div>
+        </section><section class="card">
+          <div class="card-head"><h2>HTTPS 与证书</h2></div>
+          <div class="card-body"><label class="switch"><input name="https" type="checkbox" role="switch"><span>启用内置 HTTPS（Let's Encrypt 自动签发与续期）</span></label>
+            <div id="https-status" class="alert" hidden></div>
+            <div id="https-fields" class="fields"><label class="field "><span>公网域名</span><input name="domain" placeholder="tv.example.org"><small>须已解析到你家的公网地址。</small></label><label class="field "><span>邮箱</span><input name="email" type="email"><small>用于证书到期通知。</small></label><label class="field"><span>验证方式</span><select name="challenge"><option value="http-01">HTTP-01（需开放 80 端口）</option><option value="dns-01">DNS-01（不需要开放端口）</option></select></label>
+              <label class="field dns"><span>DNS 服务商</span><select name="dnsProvider"><option value="aliyun">阿里云</option><option value="cloudflare">Cloudflare</option></select></label>
+              <label class="field dns"><span>AccessKey ID（阿里云）</span><input name="dnsKeyId" autocomplete="off"></label><label class="field dns"><span>密钥 / API Token</span><input name="dnsSecret" type="password" autocomplete="new-password"></label><label class="check wide"><input name="acceptTerms" type="checkbox"><span>我已阅读并同意 Let's Encrypt 订阅者协议（letsencrypt.org/repository）</span></label>
+            </div></div>
+        </section>
+          <div class="form-actions"><button id="save-settings" type="submit" class="primary">保存设置</button></div>
+        </form>
+      </div>
+      </main>
       <div id="savebar" class="savebar" hidden>
         <span>有未保存的修改</span>
         <button id="reload" type="button">放弃修改</button>
         <button id="save" type="button" class="primary">保存修改</button>
       </div>
-    </main>
+    </div>
   </div>
+
+  <dialog id="dlg-grant" aria-labelledby="h-grant">
+    <form id="add-grant">
+      <h2 id="h-grant">新增授权</h2>
+      <div class="fields"><label class="field "><span>标识</span><input name="id" required></label><label class="field "><span>主机名或 IP</span><input name="host" required></label><label class="field "><span>路径前缀（可空）</span><input name="pathPrefix" ></label><label class="field "><span>有效期至（可空）</span><input name="validUntil" type="date"></label><label class="field wide"><span>授权依据</span><input name="basis" required></label><label class="check wide"><input name="lan" type="checkbox"><span>家庭内网设备（允许 HTTP、RTSP、RTMP）</span></label></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">添加</button></footer>
+    </form>
+  </dialog>
+  <dialog id="dlg-source" aria-labelledby="h-source">
+    <form id="add-source">
+      <h2 id="h-source">新增来源</h2>
+      <div class="fields"><label class="field "><span>标识</span><input name="id" required></label><label class="field "><span>User-Agent（可空）</span><input name="userAgent" ></label><label class="field wide"><span>列表地址</span><input name="location" type="url" placeholder="https://…" required></label></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">添加</button></footer>
+    </form>
+  </dialog>
+  <dialog id="dlg-channel" aria-labelledby="h-channel">
+    <form id="add-channel">
+      <h2 id="h-channel">新增频道</h2>
+      <div class="fields"><label class="field "><span>分组</span><input name="group" required></label><label class="field "><span>频道名</span><input name="name" required></label><label class="field wide"><span>别名（逗号分隔，可空）</span><input name="aliases" ></label></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">添加</button></footer>
+    </form>
+  </dialog>
   <script src="app.js"></script>
 </body>
 </html>

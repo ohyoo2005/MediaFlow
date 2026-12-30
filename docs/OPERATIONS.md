@@ -1,7 +1,10 @@
 # 运维
 
 - 配置：`config/mediaflow.yml`，修改后重启。不要提交到 git。
-- 定时：默认每 6 小时；可设 `refresh-cron: "0 0 4 * * *"`（六段，含秒）。单次上限 `refresh-timeout`。
+- 界面“设置”保存在 `data/settings.properties`（含 DNS 密钥，仅属主可读），立即生效；文件损坏时按默认值启动。
+- 抓取代理只用于订阅源与节目单，内网授权地址直连；经代理时公网域名由代理解析。代理不可达时记为来源失败并使用缓存。
+- “来源”页显示每个来源的连续失败次数、最近成功时间与原因，只提示、不停用。
+- 定时：默认每 6 小时，可在界面修改；也可在配置里设 `refresh-cron: "0 0 4 * * *"`（六段，含秒）。单次上限 `refresh-timeout`。
 - 取消刷新：`curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
 - `historyAvailable=false`：历史库不可写或版本更新于程序，播放不受影响；检查磁盘与权限后重启。
 - jar 方式常驻（Linux systemd）：
@@ -35,29 +38,42 @@
 ### 前提
 Let's Encrypt 只给公网域名签发证书，需要一个解析到你家的域名。内网 IP 与 `.local` 名称签不了。
 
-### 方式 A：Caddy（推荐，Docker）
+### 方式 A：内置 ACME（jar，推荐）
+在界面“设置”里打开 HTTPS，填域名、邮箱并同意服务条款。
+| 验证方式 | 需要 | 适用 |
+|---|---|---|
+| HTTP-01 | 公网 80 端口能到达本机 | 有公网 80 端口 |
+| DNS-01 | 阿里云 AccessKey 或 Cloudflare API Token（只给该域名的解析权限） | 80/443 不通的家庭宽带 |
+
+- 证书与账户在 `data/acme/`。每小时检查一次，按签发方建议时间（ARI）续期，拿不到时在有效期约三分之二处续期；失败按 1 小时起、最长 12 小时退避，旧证书继续使用，原因显示在设置页。换证不需重启。
+- 路由器需把公网端口转发到本机的 8443（HTTP-01 另需 80）。Linux 非 root 账号监听 80 需要授权（如 systemd 的 `AmbientCapabilities=CAP_NET_BIND_SERVICE`）。
+- 证书生效后，非本机的 HTTP 请求返回 308 到 `https://域名:8443`。家里设备按内网 IP 访问也会跳转，因此路由器需支持回环访问，或在内网 DNS 把域名指向本机。本机 `localhost` 始终可用 HTTP。不想跳转时设 `mediaflow.redirect-http: false`。
+- 可调项：`https-port`、`challenge-port`、`redirect-http`、`acme-directory`（调试时可指向 Let's Encrypt staging：`acme://letsencrypt.org/staging`）、`dns-propagation`。
+
+### 方式 B：Caddy（Docker）
 ```bash
 MEDIAFLOW_DOMAIN=tv.example.org docker compose -f compose.yml -f compose.tls.yml up -d --build
 ```
 - 需要公网能访问 80 或 443 端口；Caddy 自动签发、续期并把 HTTP 跳转到 HTTPS。
 - 配置 `admin-token`（所有请求都经代理到达）和 `public-url: https://tv.example.org`。
 - 不要删除 `caddy-data` 卷，反复重新签发会撞上 Let's Encrypt 的限额。
+- 不要同时打开界面里的 HTTPS。
 
-### 方式 B：任意 ACME 客户端 + `tls` profile（jar 或 Docker）
-适合 80/443 不通（家庭宽带常见）的情况：用 lego、acme.sh 或 certbot 的 DNS-01 验证签发。
+### 方式 C：外部 ACME 客户端 + `tls` profile
+使用其他 DNS 服务商时，用 lego、acme.sh 或 certbot 签发。
 ```bash
 export MEDIAFLOW_TLS_CERTIFICATE=/etc/mediaflow/tls/fullchain.pem
 export MEDIAFLOW_TLS_KEY=/etc/mediaflow/tls/privkey.pem
 java -jar mediaflow.jar --spring.profiles.active=tls   # https://<域名>:8443
 ```
-- 让客户端的续期钩子把新文件**复制**到上述固定路径（运行账号可读，私钥不要给其他人读），服务约 10 秒后自动换用，无需重启。
-- 续期任务至少每天运行一次，让客户端自己决定何时续（支持 ARI 的客户端按签发方建议的时间续）；不要写死“每 60 天”。
+- 让客户端的续期钩子把新文件**复制**到上述固定路径（运行账号可读，私钥不要给其他人读），服务约 10 秒后自动换用。
+- 续期任务至少每天运行一次，让客户端按 ARI 或有效期比例决定何时续，不要写死天数。
 - Docker 使用此方式时：挂载证书目录、设置上述两个变量和 `SPRING_PROFILES_ACTIVE=tls`，映射 8443。
 
 ### 证书有效期政策（2026-12-30 查阅 letsencrypt.org，请以官网为准）
 - 默认有效期：现行 90 天；2027-02-10 起 64 天；2028-02-16 起 45 天。
 - 续期时机应按有效期比例（约三分之二处）或 ARI，而不是固定天数。
-- 本服务在剩余有效期不足 1/4、已过期或文件读不了时告警：日志、概览页“TLS 证书”、指标 `mediaflow_tls_certificate_expiry_seconds`。仅方式 B 有效；方式 A 请看 Caddy 日志并从外部监控到期时间。
+- 本服务在剩余有效期不足 1/4、已过期或文件读不了时告警：日志、概览页“TLS 证书”、指标 `mediaflow_tls_certificate_expiry_seconds`。适用于方式 A、C；方式 B 请看 Caddy 日志并从外部监控到期时间。
 
 ### 老旧设备
 Android 7.1.1 之前的系统（部分旧电视与盒子）默认不信任 Let's Encrypt 的根证书，HTTPS 播放会失败。请先用实际设备验证。

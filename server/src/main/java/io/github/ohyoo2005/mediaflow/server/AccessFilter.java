@@ -1,6 +1,7 @@
 package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.AuthThrottle;
+import io.github.ohyoo2005.mediaflow.core.Desktop;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,7 +32,9 @@ public class AccessFilter extends OncePerRequestFilter {
 
     AccessFilter(MediaFlowProperties properties, Clock clock) {
         this.throttle = new AuthThrottle(clock);
-        this.adminToken = properties.adminToken();
+        // a double-click start stores a generated token; a configured one wins
+        this.adminToken = properties.adminToken().isEmpty()
+                ? Desktop.readToken(properties.dataDirectory()).orElse("") : properties.adminToken();
         this.playlistToken = properties.playlistToken();
     }
 

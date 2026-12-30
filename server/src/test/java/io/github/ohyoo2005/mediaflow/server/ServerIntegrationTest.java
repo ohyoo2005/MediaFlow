@@ -198,6 +198,25 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void m8_settingsAreValidatedAndSecretsNeverReturned() throws Exception {
+        assertEquals(401, send("GET", "/api/v1/settings", null).statusCode());
+        var bad = put("/api/v1/settings", "{\"refreshHours\":0,\"fetchProxy\":\"\",\"https\":false,"
+                + "\"domain\":\"\",\"email\":\"\",\"challenge\":\"http-01\",\"dnsProvider\":\"\","
+                + "\"dnsKeyId\":\"\",\"dnsSecret\":\"\",\"acceptTerms\":false}");
+        assertEquals(400, bad.statusCode());
+        assertTrue(bad.body().contains("refreshHours"), bad.body());
+        var saved = put("/api/v1/settings", "{\"refreshHours\":12,\"fetchProxy\":\"\",\"https\":false,"
+                + "\"domain\":\"\",\"email\":\"\",\"challenge\":\"dns-01\",\"dnsProvider\":\"cloudflare\","
+                + "\"dnsKeyId\":\"\",\"dnsSecret\":\"do-not-echo\",\"acceptTerms\":false}");
+        assertEquals(200, saved.statusCode());
+        var read = send("GET", "/api/v1/settings", ADMIN).body();
+        assertTrue(read.contains("\"refreshHours\":12") && read.contains("\"hasDnsSecret\":true"), read);
+        assertTrue(!read.contains("do-not-echo"), read);
+        assertEquals(200, send("GET", "/api/v1/missing", ADMIN).statusCode());
+        assertEquals(200, send("GET", "/api/v1/sources/status", ADMIN).statusCode());
+    }
+
+    @Test
     void openApiDocumentListsEveryManagementPath(
             @org.springframework.beans.factory.annotation.Autowired
             @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")

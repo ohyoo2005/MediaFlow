@@ -77,6 +77,30 @@ paths:
       responses:
         '200': {description: OK}
         '401': {description: missing or wrong token}
+  /api/v1/missing:
+    get:
+      summary: Channels without any stream
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/sources/status:
+    get:
+      summary: Consecutive failures per source
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/settings:
+    get:
+      summary: Settings made in the web page (secrets are never returned)
+      responses:
+        '200': {description: OK}
+        '401': {description: missing or wrong token}
+    put:
+      summary: Change them; an empty dnsSecret keeps the stored one
+      responses:
+        '200': {description: OK}
+        '400': {description: the message names the field}
+        '401': {description: missing or wrong token}
   /api/v1/refresh:
     post:
       summary: Start a refresh (202, or 409 while one runs)
