@@ -167,6 +167,16 @@ public class IptvController {
                 r.running(), r.failures(), r.lastError())).toList();
     }
 
+    @GetMapping("/api/v1/missing")
+    List<ChannelCatalog.Channel> missing() {
+        return engine.missing();
+    }
+
+    @GetMapping("/api/v1/sources/status")
+    List<IptvEngine.SourceStatus> sourceStatus() {
+        return engine.sourceStatus();
+    }
+
     @PostMapping("/api/v1/refresh")
     ResponseEntity<Object> refresh() {
         var id = jobs.refreshes().start("manual");

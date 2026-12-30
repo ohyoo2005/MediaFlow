@@ -34,13 +34,25 @@ public class Jobs {
     private final GuideStore guides;
     private volatile String epg;
 
-    Jobs(IptvEngine engine, Restreamer restreamer, SafeFetcher fetcher, ChannelCatalog catalog, MediaFlowProperties properties,
-         MeterRegistry meters, RunStore store, GuideStore guides) {
+    private final RuntimeSettings settings;
+    private final java.time.Clock clock;
+    private final Duration configuredInterval;
+    private volatile java.time.Instant lastInterval;
+
+    Jobs(IptvEngine engine, Restreamer restreamer, SourceFetcher fetcher, ChannelCatalog catalog, MediaFlowProperties properties,
+         MeterRegistry meters, RunStore store, GuideStore guides, RuntimeSettings settings,
+         java.time.Clock clock,
+         @org.springframework.beans.factory.annotation.Value("${mediaflow.refresh-interval:PT6H}")
+         Duration configuredInterval) {
+        this.settings = settings;
+        this.clock = clock;
+        this.configuredInterval = configuredInterval;
+        this.lastInterval = clock.instant();
         this.guides = guides;
         this.epg = guides.load().orElse(null);
         this.engine = engine;
         this.restreamer = restreamer;
-        this.fetcher = fetcher;
+        this.fetcher = fetcher.fetcher();
         this.catalog = catalog;
         this.properties = properties;
         this.meters = meters;
@@ -61,11 +73,15 @@ public class Jobs {
         refreshes.start("startup");
     }
 
-    /** Disabled when a cron expression is configured. */
-    @Scheduled(initialDelayString = "${mediaflow.refresh-interval:PT6H}",
-            fixedDelayString = "${mediaflow.refresh-interval:PT6H}")
+    /** Checked every minute so a changed period applies at once. Disabled when a cron expression is set. */
+    @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT1M")
     public void intervalRefresh() {
-        if ("-".equals(properties.refreshCron())) refreshes.start("interval");
+        var now = clock.instant();
+        if ("-".equals(properties.refreshCron())
+                && !now.isBefore(lastInterval.plus(settings.refreshInterval(configuredInterval)))) {
+            lastInterval = now;
+            refreshes.start("interval");
+        }
     }
 
     @Scheduled(cron = "${mediaflow.refresh-cron:-}")

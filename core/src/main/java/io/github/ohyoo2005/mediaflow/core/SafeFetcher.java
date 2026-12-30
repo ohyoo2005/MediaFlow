@@ -58,6 +58,7 @@ public final class SafeFetcher implements AutoCloseable {
             if (decision.allowed() && decision.grant().lan()) return java.util.List.of(java.net.Proxy.NO_PROXY);
             var address = proxy.get();
             if (address != null) {
+                if (address.isUnresolved()) address = new java.net.InetSocketAddress(address.getHostString(), address.getPort());
                 return java.util.List.of(new java.net.Proxy(java.net.Proxy.Type.HTTP, address));
             }
             var system = java.net.ProxySelector.getDefault();
