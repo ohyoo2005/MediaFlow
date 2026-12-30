@@ -1,0 +1,112 @@
+package io.github.ohyoo2005.mediaflow.core;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+
+/** Shows what a list contains, so the owner can decide what to authorize and keep. */
+public final class Importer {
+
+    public record Channel(String group, String name, int streams) {}
+
+    /** @param lan looks like a device in the home network */
+    public record Host(String host, int streams, boolean lan) {}
+
+    public record Preview(List<Channel> channels, List<Host> hosts, List<String> guides) {}
+
+    public static final int LIMIT = 5 * 1024 * 1024;
+    private static final int CHANNELS = 2000;
+    private static final String GENRE = ",#genre#";
+
+    private Importer() {}
+
+    public static Preview preview(String content) {
+        if (content.getBytes(StandardCharsets.UTF_8).length > LIMIT) {
+            throw new IllegalArgumentException("the list is larger than 5 MB");
+        }
+        var groups = groups(content);
+        var channels = new LinkedHashMap<String, Channel>();
+        var hosts = new LinkedHashMap<String, Integer>();
+        for (var entry : SourceParser.parse(content, "import")) {
+            URI uri;
+            try {
+                uri = URI.create(entry.url());
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            // addresses the policy would refuse anyway are not offered
+            if (uri.getHost() == null || uri.getRawUserInfo() != null) continue;
+            hosts.merge(uri.getHost().toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
+            String name = entry.name().replaceAll("\\p{Cntrl}", " ");
+            if (channels.size() < CHANNELS || channels.containsKey(name)) {
+                channels.merge(name, new Channel(groups.getOrDefault(name, "未分组"), name, 1),
+                        (old, one) -> new Channel(old.group(), name, old.streams() + 1));
+            }
+        }
+        if (channels.isEmpty()) throw new IllegalArgumentException("no channels were found in the list");
+        return new Preview(List.copyOf(channels.values()),
+                hosts.entrySet().stream().map(e -> new Host(e.getKey(), e.getValue(), isHome(e.getKey()))).toList(),
+                SourceParser.guides(content));
+    }
+
+    /** Group per channel name, from group-title attributes or "name,#genre#" lines. */
+    private static java.util.Map<String, String> groups(String content) {
+        var groups = new java.util.HashMap<String, String>();
+        String section = null;
+        String title = null;
+        for (String raw : content.replace("\uFEFF", "").split("\\R")) {
+            String line = raw.strip();
+            if (line.endsWith(GENRE)) {
+                section = line.substring(0, line.length() - GENRE.length());
+            } else if (line.startsWith("#EXTINF")) {
+                int at = line.indexOf("group-title=\"");
+                title = at < 0 ? null : line.substring(at + 13, Math.max(at + 13, line.indexOf('"', at + 13)));
+                var entry = SourceParser.parse(line + "\nhttp://x", "g");
+                if (!entry.isEmpty() && title != null && !title.isBlank()) {
+                    groups.putIfAbsent(entry.getFirst().name(), title);
+                }
+            } else if (section != null && line.contains(",") && line.contains("://")) {
+                groups.putIfAbsent(line.substring(0, line.indexOf(',')).strip(), section);
+            }
+        }
+        return groups;
+    }
+
+    /** Only literal and local names: no lookups of public hosts while previewing. */
+    private static boolean isHome(String host) {
+        if (host.endsWith(".local") || host.equals("localhost")) return true;
+        if (!host.matches("[0-9.]+") && !host.startsWith("[")) return false;
+        try {
+            InetAddress address = InetAddress.getByName(host);
+            return address.isSiteLocalAddress() || address.isLoopbackAddress();
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Reads a list before it has been added: the owner has just named this one host.
+     *
+     * @param lan the owner says it is a device in the home network
+     */
+    public static String fetch(String url, boolean lan) throws IOException, InterruptedException {
+        URI uri = URI.create(url.strip());
+        if (uri.getScheme() == null || !uri.getScheme().matches("(?i)https?") || uri.getHost() == null) {
+            throw new IllegalArgumentException("an http or https address is required");
+        }
+        var grant = new AuthorizationPolicy.Grant("import", uri.getHost(), null, "import preview", null, lan);
+        var policy = new AuthorizationPolicy(List.of(grant), new ArrayList<>(), Clock.systemUTC());
+        try (var fetcher = new SafeFetcher(policy)) {
+            var result = fetcher.fetch(url, LIMIT, Duration.ofSeconds(30));
+            if (result.truncated()) throw new IOException("the list is incomplete or larger than 5 MB");
+            return new String(result.body(), StandardCharsets.UTF_8);
+        }
+    }
+}

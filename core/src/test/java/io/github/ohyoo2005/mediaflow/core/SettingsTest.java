@@ -42,7 +42,7 @@ class SettingsTest {
     }
 
     @Test
-    void u1_savedPrivatelyAndDamageFallsBackToDefaults() throws IOException {
+    void u1_savedPrivatelyAndDamageFallsBackToTheLastVersion() throws IOException {
         var store = new SettingsStore(dir.resolve("settings.properties"));
         assertEquals(UserSettings.defaults(), store.load());
         var wanted = https("tv.example.org", "a@b.example", "dns-01", "aliyun", "id", "very=secret\nvalue");
@@ -58,7 +58,8 @@ class SettingsTest {
         }
         assertTrue(!wanted.toString().contains("secret"), "secrets stay out of logs");
         Files.writeString(file, "refreshHours=banana\n");
-        assertEquals(UserSettings.defaults(), store.load());
+        // M9: the previous version is put back rather than silently starting over
+        assertEquals(12, store.load().refreshHours());
         assertTrue(store.damaged());
     }
 }

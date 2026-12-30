@@ -13,6 +13,17 @@ public final class SourceParser {
 
     private SourceParser() {}
 
+    private static final Pattern GUIDE = Pattern.compile("(?:x-tvg-url|url-tvg)=\"([^\"]+)\"");
+
+    /** Guide addresses named in the list's header. */
+    public static List<String> guides(String content) {
+        String header = content.replace("\uFEFF", "").lines().findFirst().orElse("");
+        var match = GUIDE.matcher(header);
+        if (!header.startsWith("#EXTM3U") || !match.find()) return List.of();
+        return java.util.Arrays.stream(match.group(1).split(",")).map(String::strip)
+                .filter(u -> u.matches("(?i)^https?://.+")).limit(5).toList();
+    }
+
     public static List<Entry> parse(String content, String sourceId) {
         var entries = new ArrayList<Entry>();
         String name = null;

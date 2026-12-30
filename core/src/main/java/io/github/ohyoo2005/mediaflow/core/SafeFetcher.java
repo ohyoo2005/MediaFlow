@@ -103,6 +103,31 @@ public final class SafeFetcher implements AutoCloseable {
         return new Result(state.finalUri, body.toByteArray(), state.truncated, state.headerMillis, Math.max(1, total));
     }
 
+    /** The body of an authorized address, for content that is passed on as it arrives. */
+    public InputStream open(String url) throws IOException, InterruptedException {
+        return follow(url, Duration.ofSeconds(15), "mediaflow/0.1").response().body();
+    }
+
+    private record Hop(URI uri, HttpResponse<InputStream> response) {}
+
+    /** Every redirect is authorized before it is followed. */
+    private Hop follow(String url, Duration headerDeadline, String agent) throws IOException, InterruptedException {
+        String current = url;
+        for (int hop = 0; hop <= 5; hop++) {
+            URI uri = authorize(current);
+            var request = HttpRequest.newBuilder(uri).timeout(headerDeadline)
+                    .header("User-Agent", agent).GET().build();
+            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            int status = response.statusCode();
+            if (status == 200) return new Hop(uri, response);
+            response.body().close();
+            if (status < 300 || status >= 400) throw new IOException("http_" + status);
+            current = uri.resolve(response.headers().firstValue("Location")
+                    .orElseThrow(() -> new IOException("redirect without location"))).toString();
+        }
+        throw new IOException("too many redirects");
+    }
+
     private static final class State {
         final long started = System.nanoTime();
         volatile URI finalUri;
@@ -113,36 +138,20 @@ public final class SafeFetcher implements AutoCloseable {
     private void read(String url, int maxBytes, Duration deadline, String agent, ByteArrayOutputStream body,
                       State state)
             throws IOException, InterruptedException {
-        String current = url;
-        for (int hop = 0; hop <= 5; hop++) {
-            URI uri = authorize(current);
-            var request = HttpRequest.newBuilder(uri).timeout(deadline)
-                    .header("User-Agent", agent).GET().build();
-            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = response.body()) {
-                int status = response.statusCode();
-                if (status >= 300 && status < 400) {
-                    var location = response.headers().firstValue("Location")
-                            .orElseThrow(() -> new IOException("redirect without location"));
-                    current = uri.resolve(location).toString();
-                    continue;
+        var hop = follow(url, deadline, agent);
+        try (InputStream in = hop.response().body()) {
+            state.headerMillis = (System.nanoTime() - state.started) / 1_000_000;
+            state.finalUri = hop.uri();
+            byte[] buffer = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buffer, 0, Math.min(buffer.length, maxBytes - body.size()))) > 0) {
+                body.write(buffer, 0, n);
+                if (body.size() >= maxBytes) {
+                    state.truncated = true;
+                    break;
                 }
-                if (status != 200) throw new IOException("http_" + status);
-                state.headerMillis = (System.nanoTime() - state.started) / 1_000_000;
-                state.finalUri = uri;
-                byte[] buffer = new byte[16 * 1024];
-                int n;
-                while ((n = in.read(buffer, 0, Math.min(buffer.length, maxBytes - body.size()))) > 0) {
-                    body.write(buffer, 0, n);
-                    if (body.size() >= maxBytes) {
-                        state.truncated = true;
-                        break;
-                    }
-                }
-                return;
             }
         }
-        throw new IOException("too many redirects");
     }
 
     /** Authorization plus a network-address check, so public names cannot reach home devices. */
