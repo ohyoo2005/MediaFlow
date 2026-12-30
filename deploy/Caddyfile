@@ -1,0 +1,4 @@
+# Caddy obtains and renews the Let's Encrypt certificate itself (HTTP-01 on port 80, or TLS-ALPN-01 on 443).
+{$MEDIAFLOW_DOMAIN} {
+	reverse_proxy mediaflow:8080
+}

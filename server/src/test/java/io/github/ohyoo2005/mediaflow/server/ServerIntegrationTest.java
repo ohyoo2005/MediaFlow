@@ -186,6 +186,18 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void reportsRestreamsAndCertificateState() throws Exception {
+        assertEquals(401, send("GET", "/api/v1/restreams", null).statusCode());
+        var restreams = send("GET", "/api/v1/restreams", ADMIN);
+        assertEquals(200, restreams.statusCode());
+        assertEquals("[]", restreams.body());
+        // no certificate is configured here, and HSTS must not be sent over plain HTTP
+        var status = send("GET", "/api/v1/status", ADMIN);
+        assertTrue(status.body().contains("\"tls\":null"), status.body());
+        assertTrue(status.headers().firstValue("Strict-Transport-Security").isEmpty());
+    }
+
+    @Test
     void openApiDocumentListsEveryManagementPath(
             @org.springframework.beans.factory.annotation.Autowired
             @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")

@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import io.github.ohyoo2005.mediaflow.core.Restreamer;
 import io.github.ohyoo2005.mediaflow.core.Selection;
 import java.util.List;
 import java.util.Map;
@@ -50,13 +51,18 @@ public record MediaFlowProperties(
         @DefaultValue("full") Selection.Mode testMode,
         @DefaultValue("") String logoDirectory,
         @DefaultValue("") String logoUrlTemplate,
-        @DefaultValue("PT0S") Duration epgTimeShift) {
+        @DefaultValue("PT0S") Duration epgTimeShift,
+        @DefaultValue("true") boolean requireHttps,
+        @DefaultValue("copy") Restreamer.Video restreamVideo,
+        @DefaultValue("0") @Min(0) @Max(4320) int restreamMaxHeight,
+        @DefaultValue("") String tlsCertificate) {
 
     public MediaFlowProperties {
         requireStrong("admin-token", adminToken);
         requireStrong("playlist-token", playlistToken);
         requireFile("template-file", templateFile);
         requireFile("alias-file", aliasFile);
+        requireFile("tls-certificate", tlsCertificate.replaceFirst("^file:", ""));
         if (!logoDirectory.isEmpty() && !Files.isDirectory(Path.of(logoDirectory))) {
             throw new IllegalArgumentException("mediaflow.logo-directory is not a directory: " + logoDirectory);
         }
