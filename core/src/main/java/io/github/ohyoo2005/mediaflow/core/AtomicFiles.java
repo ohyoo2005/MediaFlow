@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Comparator;
 import java.util.List;
 
 /** Readers see the old file or the new one, never a partial write. */
@@ -32,6 +33,40 @@ public final class AtomicFiles {
         Files.writeString(temp, content, StandardCharsets.UTF_8);
         Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private static final int BACKUPS = 10;
+
+    /** Keeps a copy of the current content, with its permissions, before it is replaced. */
+    static void backup(Path file) throws IOException {
+        if (!Files.exists(file)) return;
+        Path directory = Files.createDirectories(file.toAbsolutePath().resolveSibling("backups"));
+        var existing = backups(file);
+        long next = existing.isEmpty() ? 1 : sequence(existing.getFirst()) + 1;
+        Files.copy(file, directory.resolve(file.getFileName() + "." + next), StandardCopyOption.COPY_ATTRIBUTES);
+        for (Path old : backups(file).stream().skip(BACKUPS).toList()) Files.delete(old);
+    }
+
+    /** Newest first. */
+    static List<Path> backups(Path file) throws IOException {
+        Path directory = file.toAbsolutePath().resolveSibling("backups");
+        if (!Files.isDirectory(directory)) return List.of();
+        String prefix = file.getFileName() + ".";
+        try (var files = Files.list(directory)) {
+            return files.filter(p -> p.getFileName().toString().startsWith(prefix) && sequence(p) > 0)
+                    .sorted(Comparator.comparingLong(AtomicFiles::sequence).reversed()).toList();
+        }
+    }
+
+    private static long sequence(Path backup) {
+        String name = backup.getFileName().toString();
+        String number = name.substring(name.lastIndexOf('.') + 1);
+        return number.matches("\\d{1,18}") ? Long.parseLong(number) : -1;
+    }
+
+    /** Moves an unreadable file out of the way without losing it. */
+    static void setAside(Path file) throws IOException {
+        Files.move(file, file.resolveSibling(file.getFileName() + ".damaged"), StandardCopyOption.REPLACE_EXISTING);
     }
 
     /** Damaged bytes become replacement characters instead of an exception. */
