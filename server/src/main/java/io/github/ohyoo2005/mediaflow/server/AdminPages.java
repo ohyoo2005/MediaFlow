@@ -11,5 +11,8 @@ class AdminPages implements WebMvcConfigurer {
     public void addViewControllers(ViewControllerRegistry registry) {
         registry.addRedirectViewController("/admin", "/admin/index.html");
         registry.addRedirectViewController("/admin/", "/admin/index.html");
+        // the query carries the playlist token, so it has to survive the redirect
+        registry.addRedirectViewController("/player", "/player/index.html").setKeepQueryParams(true);
+        registry.addRedirectViewController("/player/", "/player/index.html").setKeepQueryParams(true);
     }
 }
