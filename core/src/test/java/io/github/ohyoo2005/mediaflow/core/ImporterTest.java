@@ -30,6 +30,16 @@ class ImporterTest {
     }
 
     @Test
+    void w1_everyPreviewedChannelCanBeSavedAsItIs() {
+        var preview = Importer.preview("CCTV-1,https://h.example/1\nCCTV1,https://h.example/2\n"
+                + "x".repeat(129) + ",https://h.example/3\n" + "g".repeat(129) + ",#genre#\nTwo,https://h.example/4\n");
+        assertEquals(List.of(new Importer.Channel("未分组", "CCTV-1", 2), new Importer.Channel("未分组", "Two", 1)),
+                preview.channels());
+        new ManagedConfig(0, List.of(), List.of(), preview.channels().stream()
+                .map(c -> new ManagedConfig.Channel(c.group(), c.name(), List.of())).toList()).validate();
+    }
+
+    @Test
     void textListsUseTheGenreLines() {
         var preview = Importer.preview("新闻,#genre#\nOne,https://live.example.org/1\n");
         assertEquals(List.of(new Importer.Channel("新闻", "One", 1)), preview.channels());

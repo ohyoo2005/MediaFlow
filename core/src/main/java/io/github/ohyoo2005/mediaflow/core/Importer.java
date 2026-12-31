@@ -45,16 +45,24 @@ public final class Importer {
             // addresses the policy would refuse anyway are not offered
             if (uri.getHost() == null || uri.getRawUserInfo() != null) continue;
             hosts.merge(uri.getHost().toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
-            String name = entry.name().replaceAll("\\p{Cntrl}", " ");
-            if (channels.size() < CHANNELS || channels.containsKey(name)) {
-                channels.merge(name, new Channel(groups.getOrDefault(name, "未分组"), name, 1),
-                        (old, one) -> new Channel(old.group(), name, old.streams() + 1));
+            String name = entry.name().replaceAll("\\p{Cntrl}", " ").strip();
+            if (!fits(name)) continue;
+            // names the configuration treats as one channel are one channel here too
+            String key = ChannelCatalog.normalize(name);
+            if (channels.size() < CHANNELS || channels.containsKey(key)) {
+                String group = groups.getOrDefault(name, "未分组");
+                channels.merge(key, new Channel(fits(group) ? group : "未分组", name, 1),
+                        (first, one) -> new Channel(first.group(), first.name(), first.streams() + 1));
             }
         }
         if (channels.isEmpty()) throw new IllegalArgumentException("no channels were found in the list");
         return new Preview(List.copyOf(channels.values()),
                 hosts.entrySet().stream().map(e -> new Host(e.getKey(), e.getValue(), isHome(e.getKey()))).toList(),
                 SourceParser.guides(content));
+    }
+
+    private static boolean fits(String text) {
+        return !text.isBlank() && text.length() <= 128 && text.chars().noneMatch(Character::isISOControl);
     }
 
     private static final String SCHEME = "import:";
