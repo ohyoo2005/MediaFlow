@@ -5,28 +5,33 @@ Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址
 
 ## 快速开始
 
-### 双击运行（需要 Java 25+）
-1. 从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载 `mediaflow.jar`（首个版本发布前请自行 `mvn package`，产物在 `server/target/`），放进一个单独的可写文件夹。
-2. 双击运行。首次启动会生成管理令牌、打开浏览器并自动登录；托盘菜单里可以打开页面、复制令牌、退出。再次双击只打开页面。
-3. 在页面里添加授权、来源和频道；在“设置”里调整刷新周期、抓取代理与 HTTPS。
+### 应用包（推荐，不需要安装任何东西）
+1. 从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载对应系统的包（已含 Java 运行时与 FFmpeg）。
+2. 解压后启动：Windows 运行 `MediaFlow\MediaFlow.exe`；macOS 打开 `MediaFlow.app`（Apple 芯片）；Linux 运行 `MediaFlow/bin/MediaFlow`。
+3. 第一次打开按向导完成：填写直播列表 → 确认你有权播放的主机 → 是否开机自启。之后无需再操作。
 
-数据写在 jar 旁的 `data/`（目录不可写时改用 `~/.mediaflow/data`），日志是 `data/mediaflow.log`。
-程序运行期间会定时刷新信号源、自动续期证书；关机或退出后不会执行，开机自启需自行设置。
-RTSP/RTMP 转流需要 ffmpeg 与 ffprobe，HTTP 流的分辨率与编码过滤需要 ffprobe；jar 内不含它们。
+应用包没有代码签名（需要付费证书）：Windows 提示“已保护你的电脑”时选“更多信息 → 仍要运行”；macOS 在“系统设置 → 隐私与安全性”中允许打开。
+尚未发布版本时，可在 CI 运行记录里下载 `package-*`，或本地执行 `python3 ci/package.py`。
 
-### 命令行 / 服务器
+- 内置播放器：`http://localhost:8080/player/`（托盘菜单“打开播放器”）。其他设备用向导最后给出的订阅地址。
+- 数据保存在系统用户目录（见[运维](docs/OPERATIONS.md#应用包与数据)），升级时直接替换程序目录即可。
+- 只在电脑开机且程序运行时定时更新信号源与证书。
+
+### jar（需要 Java 25+）
+`jar` 不含 Java 与 FFmpeg。双击 `mediaflow.jar` 的行为与应用包相同；没有 FFmpeg 时不做分辨率识别与 RTSP/RTMP 转流。
+服务器上：
 ```bash
 mkdir -p config && cp mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 java -jar mediaflow.jar
 ```
-此方式下 `config/` 与 `data/` 相对**当前目录**。管理界面在 `http://<地址>:8080/admin/`，需要在配置里设置 `admin-token`；未设置时使用 `data/admin-token`（若存在）。
+命令行方式下 `config/` 与 `data/` 相对**当前目录**，管理页面在 `http://<地址>:8080/admin/`。
 
 ### Docker
 ```bash
-cp config/mediaflow.example.yml config/mediaflow.yml   # 然后编辑
 docker compose up -d --build
+docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成的管理令牌
 ```
-镜像内置 FFmpeg。
+打开 `http://<地址>:8080/admin/`，输入令牌，按向导设置。配置文件 `config/mediaflow.yml` 可选。
 
 ### HTTPS
 - **接入**：公网来源与直播地址必须是 HTTPS（`mediaflow.require-https`，默认开启）；`lan: true` 的家庭设备不受此限。证书校验不可关闭。
@@ -36,19 +41,22 @@ docker compose up -d --build
 不配置授权清单时播放列表为空，这是预期行为。
 
 ## 接口
+完整定义见 `/openapi.yaml`。
 | 路径 | 鉴权 |
 |---|---|
+| `/player/` | 页面公开；频道列表同播放列表 |
+| `GET /api/v1/system`、`PUT /api/v1/system/autostart`、`POST /api/v1/import/preview` | 同管理接口 |
 | `GET /playlist.m3u`、`/playlist.txt`、`/epg.xml` | 配置了 `playlist-token` 时需 `?token=` |
 | `GET /epg.xml.gz`、`/logos/{频道id}` | 同播放列表；`/playlist.*?ip=4` 或 `6` 按地址族过滤 |
 | `GET /api/v1/unmatched` | 同管理接口 |
 | `GET /api/v1/restreams` | 同管理接口 |
 | `GET /api/v1/missing`、`/api/v1/sources/status` | 同管理接口 |
 | `GET`/`PUT /api/v1/settings` | 同管理接口 |
-| `GET /api/v1/status`、`GET /api/v1/runs[/{id}]`、`POST`/`DELETE /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置时仅本机 |
+| `GET /api/v1/status`、`GET /api/v1/runs[/{id}]`、`POST`/`DELETE /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置且数据目录无令牌时仅本机 |
 | `GET /actuator/health` | 无 |
 | `GET /actuator/prometheus`、`/actuator/info` | 同管理接口 |
 
 ## 开发
-`mvn verify`（编译告警即失败，含覆盖率门槛）。流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+`mvn verify`（编译告警即失败，含覆盖率、废代码与重复代码检查）；约定见 [AGENTS.md](AGENTS.md)。流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 文档：[架构](docs/ARCHITECTURE.md) · [运维](docs/OPERATIONS.md) · [路线图](docs/ROADMAP.md) · [安全](SECURITY.md)
