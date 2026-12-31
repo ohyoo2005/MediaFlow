@@ -102,3 +102,9 @@ Android 7.1.1 之前的系统（部分旧电视与盒子）默认不信任 Let's
 ## 转流（RTSP / RTMP）
 - 默认只转封装（`restream-video: copy`）。旧设备放不了时设 `restream-video: h264`（占 CPU），可配 `restream-max-height: 720`。
 - 进程退出或 20 秒无输出会停止，按 5 秒起、最长 60 秒的间隔在下次请求时重试；原因见概览页“实时转流”。
+
+## 日志与磁盘
+- 审计日志 `data/audit.log`（加密，约 2 MB 上限）。应用包与双击运行另有 `data/mediaflow.log`（加密，总量 40 MB 上限）。
+- 读取：管理页面“下载运行日志”；启动失败时以参数 `--export-log` 运行，得到明文副本 `data/mediaflow-export.log`，看完删除。
+- 服务器与 Docker 只输出到控制台，由 systemd 或容器日志限额管理。
+- 磁盘剩余不足 512 MB 时不再启动新的推流与转码。
