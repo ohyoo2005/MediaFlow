@@ -1,0 +1,20 @@
+MediaFlow application packages include the following third-party software, run as separate
+programs or libraries.
+
+Java runtime (OpenJDK, Eclipse Temurin)
+  GPL v2 with the Classpath Exception. Licence texts: the "runtime/legal" directory of this package.
+  Source: https://github.com/adoptium
+
+FFmpeg and ffprobe
+  GPL v3 builds. Licence text: ffmpeg/LICENSE.txt next to this file.
+  Windows and Linux builds: https://github.com/BtbN/FFmpeg-Builds
+  macOS builds: https://github.com/eugeneware/ffmpeg-static
+  FFmpeg source: https://ffmpeg.org/download.html
+
+hls.js (in the built-in player)
+  Apache License 2.0. https://github.com/video-dev/hls.js
+
+IPTV Studio Pro (the built-in player is adapted from it)
+  MIT License, Copyright (c) 2026 Lojewski Studio. https://github.com/LojewskiStudio/iptv-studio-pro
+
+Java libraries inside mediaflow.jar keep their own licence files under META-INF.
