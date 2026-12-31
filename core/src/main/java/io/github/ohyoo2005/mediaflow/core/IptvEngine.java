@@ -49,7 +49,6 @@ public final class IptvEngine {
             java.util.Set.of("unreachable", "timeout", "too_little_data", "ok");
 
     private final AuthorizationPolicy policy;
-    private final SafeFetcher fetcher;
     private volatile SafeFetcher sourceFetcher;
     private final Prober prober;
     private final ChannelCatalog catalog;
@@ -68,7 +67,6 @@ public final class IptvEngine {
     public IptvEngine(AuthorizationPolicy policy, SafeFetcher fetcher, Prober prober, ChannelCatalog catalog,
                       List<Source> sources, Settings settings, Clock clock) throws IOException {
         this.policy = policy;
-        this.fetcher = fetcher;
         this.sourceFetcher = fetcher;
         this.prober = prober;
         this.catalog = catalog;

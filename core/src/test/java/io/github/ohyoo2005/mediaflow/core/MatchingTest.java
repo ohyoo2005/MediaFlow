@@ -41,7 +41,7 @@ class MatchingTest {
     }
 
     @Test
-    @SuppressWarnings("try") // the lock only has to be held
+    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"}) // the lock only has to be held
     void j1_dataDirectoryCannotBeShared() throws Exception {
         try (var first = DataDirectoryLock.acquire(dir)) {
             var failure = assertThrows(IllegalStateException.class, () -> DataDirectoryLock.acquire(dir));
