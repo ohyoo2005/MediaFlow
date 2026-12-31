@@ -1,9 +1,9 @@
 /* Layout and component conventions follow Ant Design: 8px grid, 32px controls, quiet borders, one accent. */
 :root {
   color-scheme: light dark;
-  --primary: #1677ff; --primary-hover: #4096ff; --primary-soft: #e6f4ff; --on-primary: #fff;
-  --layout: #f5f5f5; --surface: #fff; --fill: #fafafa; --text: rgb(0 0 0 / 88%); --muted: rgb(0 0 0 / 55%);
-  --split: #f0f0f0; --line: #d9d9d9;
+  --primary: #1f6f5f; --primary-hover: #2a8573; --primary-soft: #e6efeb; --on-primary: #fff;
+  --layout: #f5f3ee; --surface: #fffdf9; --fill: #f9f7f2; --text: #22241f; --muted: #6b6d64;
+  --split: #e9e5da; --line: #d5cfc1;
   --good: #237804; --good-bg: #f6ffed; --good-line: #b7eb8f;
   --warn: #874d00; --warn-bg: #fffbe6; --warn-line: #ffe58f;
   --bad: #cf1322; --bad-bg: #fff2f0; --bad-line: #ffccc7;
@@ -12,9 +12,9 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --primary: #3c89e8; --primary-hover: #65a9f3; --primary-soft: #111d2c;
-    --layout: #000; --surface: #141414; --fill: #1d1d1d; --text: rgb(255 255 255 / 85%);
-    --muted: rgb(255 255 255 / 55%); --split: #303030; --line: #424242;
+    --primary: #5cb8a3; --primary-hover: #7fcbb9; --primary-soft: #1d2b27; --on-primary: #0d1f1a;
+    --layout: #121311; --surface: #191b18; --fill: #212320; --text: #e6e4dc;
+    --muted: #9d9f94; --split: #2c2f2a; --line: #43473f;
     --good: #6abe39; --good-bg: #162312; --good-line: #274916;
     --warn: #e8b339; --warn-bg: #2b2111; --warn-line: #594214;
     --bad: #e84749; --bad-bg: #2c1618; --bad-line: #5b2526;
@@ -59,7 +59,7 @@ input:not([type=checkbox]):hover, select:hover { border-color: var(--primary-hov
 input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--primary); }
 
 .mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; flex: none;
-  background: linear-gradient(135deg, #1677ff, #722ed1); color: #fff; }
+  background: #1f4d45; color: #f4eee1; }
 .mark svg { width: 75%; height: 75%; }
 
 #login-page { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
