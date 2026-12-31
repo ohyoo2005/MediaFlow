@@ -79,6 +79,55 @@ def start(work, name, *args, env=None):
     return process, log
 
 
+def desktop_first_run():
+    """What a double click does: own data directory, generated token, set-up, start at sign-in."""
+    global APP, TOKEN
+    home = pathlib.Path(tempfile.mkdtemp(dir=work))
+    data = {"win32": home / "MediaFlow", "darwin": home / "Library/Application Support/MediaFlow"}.get(
+        sys.platform, home / "mediaflow") / "data"
+    env = {**os.environ, "XDG_DATA_HOME": str(home), "LOCALAPPDATA": str(home), "APPDATA": str(home / "roaming")}
+    command = ["java", "-Dmediaflow.desktop=true", "-Djava.awt.headless=true", f"-Duser.home={home}",
+               "-jar", jar, "--server.port=18083"]
+    before = APP, TOKEN
+    APP = "http://127.0.0.1:18083"
+
+    def launch(name):
+        log = work / name
+        with log.open("wb") as out:
+            process = subprocess.Popen(command, cwd=home, env=env, stdout=out, stderr=subprocess.STDOUT)
+        running.append(process)
+        wait_for(lambda: '"UP"' in call("/actuator/health", token=None), log, "desktop start")
+        return process, log
+
+    app, log = launch("desktop.log")
+    TOKEN = (data / "admin-token").read_text().strip()
+    system = json.loads(call("/api/v1/system"))
+    assert system["needsSetup"] is True and system["autostart"] is False, system
+    listing = f"http://127.0.0.1:{origin.server_address[1]}/list"
+    if "--ui" in sys.argv:
+        import ui_test
+        ui_test.first_run(APP, TOKEN, listing)
+    else:
+        found = json.loads(call("/api/v1/import/preview", "POST", body={"url": listing, "lan": True}))
+        change(grants=[{"id": "setup-1", "host": "127.0.0.1", "basis": "smoke test", "lan": True}],
+               sources=[{"id": "list-1", "location": found["location"]}],
+               channels=[{"group": c["group"], "name": c["name"], "aliases": []} for c in found["preview"]["channels"]])
+        call("/api/v1/system/autostart", "PUT", body={"enabled": True})
+        call("/api/v1/refresh", "POST")
+    wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after set-up")
+    assert json.loads(call("/api/v1/system"))["autostart"] is True
+    stop(app)
+
+    # everything survives a restart, and the set-up is not asked for again
+    app, log = launch("desktop-again.log")
+    assert (data / "admin-token").read_text().strip() == TOKEN
+    assert json.loads(call("/api/v1/system"))["needsSetup"] is False
+    wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after a restart")
+    assert json.loads(call("/api/v1/system/autostart", "PUT", body={"enabled": False})) == {"enabled": False}
+    stop(app)
+    APP, TOKEN = before
+
+
 def stop(process):
     process.terminate()
     process.wait(30)
@@ -89,6 +138,8 @@ threading.Thread(target=origin.serve_forever, daemon=True).start()
 work = pathlib.Path(tempfile.mkdtemp())
 running = []
 try:
+    desktop_first_run()
+
     # J2: nothing but the jar
     app, log = start(work, "empty.log", "--server.port=18080")
     running.append(app)
