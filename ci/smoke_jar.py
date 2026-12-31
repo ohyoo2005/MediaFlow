@@ -24,7 +24,11 @@ class Origin(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def call(path, method="GET", token=TOKEN, body=None):
+CURRENT = object()  # whatever TOKEN is now: the desktop run uses the one the application made
+
+
+def call(path, method="GET", token=CURRENT, body=None):
+    token = TOKEN if token is CURRENT else token
     request = urllib.request.Request(APP + path, method=method,
                                      data=None if body is None else json.dumps(body).encode())
     if token:
