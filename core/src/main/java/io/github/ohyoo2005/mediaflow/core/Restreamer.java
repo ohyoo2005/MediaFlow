@@ -83,12 +83,17 @@ public final class Restreamer implements AutoCloseable {
         return url.regionMatches(true, 0, "rtsp:", 0, 5) || url.regionMatches(true, 0, "rtmp:", 0, 5);
     }
 
+    private static final String MEDIA_ONLY = "mpegts,flv,matroska,webm,mov,mp4,aac,mp3,mpeg";
+
     /** The protocol whitelist keeps a hostile server from steering ffmpeg to files or other protocols. */
     static List<String> inputOptions(String url) {
         if (url.regionMatches(true, 0, "rtsp:", 0, 5)) {
             return List.of("-rtsp_transport", "tcp", "-protocol_whitelist", "rtsp,rtp,tcp,udp");
         }
-        return List.of("-protocol_whitelist", url.startsWith(RELAY) ? "http,tcp" : "rtmp,tcp");
+        if (!url.startsWith(RELAY)) return List.of("-protocol_whitelist", "rtmp,tcp");
+        // Relayed content comes from the upstream. Were it read as a playlist, FFmpeg would fetch the
+        // addresses in it itself, without authorization: only plain media containers are accepted.
+        return List.of("-protocol_whitelist", "http,tcp", "-format_whitelist", MEDIA_ONLY);
     }
 
     /** @return the directory holding index.m3u8, or null when at capacity or waiting after a failure */

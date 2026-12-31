@@ -62,7 +62,10 @@ class RestreamTest {
             String relay = "http://127.0.0.1:8080/relay/k";
             assertNotNull(restreamer.openRelay("k", "http://127.0.0.1:9/live.ts", relay));
             String command = starts().getFirst();
-            assertTrue(command.contains("-protocol_whitelist http,tcp -i " + relay), command);
+            assertTrue(command.contains("-protocol_whitelist http,tcp "), command);
+            // a relayed playlist must never be followed: FFmpeg would fetch its addresses unauthorized
+            assertTrue(command.contains("-format_whitelist mpegts,flv,matroska,webm,mov,mp4,aac,mp3,mpeg -i " + relay),
+                    command);
             assertFalse(command.contains(":9/live.ts"), "ffmpeg never sees the upstream address");
             org.junit.jupiter.api.Assertions.assertThrows(SafeFetcher.Denied.class,
                     () -> restreamer.openRelay("x", "https://elsewhere.example/live.ts", relay));
