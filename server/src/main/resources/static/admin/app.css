@@ -46,6 +46,9 @@ button.primary:hover { background: var(--primary-hover); border-color: var(--pri
 button.link, button.danger { border-color: transparent; background: transparent; }
 button.danger { color: var(--bad); padding: 0 8px; }
 button.danger:hover { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
+a.button { display: inline-flex; align-items: center; height: var(--control); padding: 0 15px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--surface); color: inherit; text-decoration: none; white-space: nowrap; }
+a.button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 button.block { width: 100%; height: 40px; }
 :focus-visible { outline: 3px solid var(--primary-hover); outline-offset: 1px; }
 input:not([type=checkbox]), select {
@@ -55,19 +58,31 @@ input:not([type=checkbox]), select {
 input:not([type=checkbox]):hover, select:hover { border-color: var(--primary-hover); }
 input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--primary); }
 
-.mark { display: inline-block; width: 32px; height: 32px; border-radius: 8px; flex: none; position: relative;
-  background: linear-gradient(135deg, #1677ff, #13c2c2); }
-.mark::after { content: ""; position: absolute; left: 12px; top: 9px; border-style: solid;
-  border-width: 7px 0 7px 11px; border-color: transparent transparent transparent #fff; }
+.mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; flex: none;
+  background: linear-gradient(135deg, #1677ff, #722ed1); color: #fff; }
+.mark svg { width: 75%; height: 75%; }
 
 #login-page { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 #login { width: 100%; max-width: 360px; display: grid; gap: 16px; text-align: center; padding: 32px 24px;
   background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); }
 #login .mark { justify-self: center; width: 48px; height: 48px; border-radius: 12px; }
-#login .mark::after { left: 18px; top: 14px; border-width: 10px 0 10px 16px; }
 #login .hint { margin: 0; }
 #login .field { text-align: left; }
 #login input { height: 40px; }
+
+#wizard { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.sheet { width: 100%; max-width: 600px; padding: 24px; background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); }
+.sheet .brand { padding: 0; height: auto; }
+.sheet form, #step-3 { display: grid; gap: 16px; }
+.sheet .hint, .sheet p { margin: 0; }
+.sheet footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.sheet input[type=file] { height: auto; padding: 6px; }
+#steps { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0; padding: 0; list-style-position: inside; color: var(--muted); }
+#steps li[aria-current=step] { color: var(--primary); font-weight: 600; }
+#hosts { max-height: 40vh; overflow: auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--split); border-radius: 8px; }
+#hosts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--split); }
+.addresses { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.addresses code { user-select: all; }
 
 .layout { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 100vh; }
 aside { background: var(--surface); border-right: 1px solid var(--split); }
@@ -83,7 +98,8 @@ nav button[aria-selected=true] { background: var(--primary-soft); color: var(--p
 .main { display: flex; flex-direction: column; min-width: 0; }
 header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-height: 64px; padding: 8px 24px;
   background: var(--surface); border-bottom: 1px solid var(--split); }
-header .actions { margin-left: auto; display: flex; gap: 8px; }
+header .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+p.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 main { flex: 1; width: 100%; max-width: 1200px; padding: 24px; }
 .panel, #settings { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 

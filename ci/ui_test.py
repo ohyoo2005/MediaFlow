@@ -62,6 +62,54 @@ def settings_are_validated_and_kept(page):
     expect(page.locator("#settings [name=refreshHours]")).to_have_value("12")
 
 
+def first_run(base, token, listing):
+    """The guide a new installation shows: a list, what may be played, done."""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 360, "height": 740})
+        problems = []
+        page.on("pageerror", lambda error: problems.append(str(error)))
+        page.on("console", lambda m: "Content Security Policy" in m.text and problems.append(m.text))
+        page.goto(base + "/admin/index.html#token=" + token)
+        expect(page.locator("#wizard")).to_be_visible()
+        no_sideways_scroll(page, "wizard step 1")
+        page.fill("#step-1 [name=url]", listing)
+        page.locator("#step-1 [name=lan]").check()
+        page.click("#step-1 [type=submit]")
+        expect(page.locator("#step-2")).to_be_visible()
+        no_sideways_scroll(page, "wizard step 2")
+        # nothing is allowed until the owner says so
+        page.fill("#step-2 [name=basis]", "browser test")
+        page.click("#step-2 [type=submit]")
+        expect(page.locator("#message")).to_contain_text("勾选")
+        page.click("#allow-all")
+        page.click("#step-2 [type=submit]")
+        expect(page.locator("#step-3")).to_be_visible()
+        no_sideways_scroll(page, "wizard step 3")
+
+        with page.context.expect_page() as opened:
+            page.click("#done-player")
+        player = opened.value
+        external = []
+        player.on("request", lambda r: not r.url.startswith((base, "blob:", "data:")) and external.append(r.url))
+        player.on("pageerror", lambda error: problems.append(str(error)))
+        player.on("console", lambda m: "Content Security Policy" in m.text and problems.append(m.text))
+        player.reload()
+        expect(player.locator("#channel-list")).to_be_visible()
+        expect(player.locator("body")).to_contain_text("MediaFlow")
+
+        page.click("#to-admin")
+        expect(page.locator("#app")).to_be_visible()
+        page.click("#tab-settings")
+        expect(page.locator("#autostart")).to_be_checked()
+        no_sideways_scroll(page, "settings")
+        with page.expect_download() as saved:
+            page.click("#export")
+        assert saved.value.suggested_filename == "mediaflow-config.json"
+        assert not problems and not external, (problems, external)
+        browser.close()
+
+
 def run(base, token):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
