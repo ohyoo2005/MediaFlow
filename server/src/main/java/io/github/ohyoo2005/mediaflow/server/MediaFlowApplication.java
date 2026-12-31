@@ -11,6 +11,9 @@ import io.github.ohyoo2005.mediaflow.core.DataDirectoryLock;
 import io.github.ohyoo2005.mediaflow.core.Desktop;
 import io.github.ohyoo2005.mediaflow.core.GuideStore;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.LogCipher;
+import io.github.ohyoo2005.mediaflow.core.LivePlayback;
+import io.github.ohyoo2005.mediaflow.core.LineHealth;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.ManagedConfigStore;
 import io.github.ohyoo2005.mediaflow.core.PlaybackProxy;
@@ -40,7 +43,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class MediaFlowApplication {
 
     public static void main(String[] args) {
-        if (Launcher.desktop(args)) Launcher.run(args);
+        if (List.of(args).contains("--export-log") || Launcher.desktop(args)) Launcher.run(args);
         else SpringApplication.run(MediaFlowApplication.class, args);
     }
 
@@ -51,8 +54,25 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    PlaybackProxy playbackProxy(SafeFetcher fetcher) {
-        return new PlaybackProxy(fetcher, "/play/r/", 20_000);
+    PlaybackProxy playbackProxy(SafeFetcher fetcher, LineHealth health) {
+        return new PlaybackProxy(fetcher, "/play/r/", 20_000, health);
+    }
+
+    @Bean
+    LineHealth lineHealth(Clock clock) {
+        return new LineHealth(clock);
+    }
+
+    @Bean
+    LivePlayback livePlayback(PlaybackProxy proxy, Restreamer restreamer, LineHealth health, StreamKeys keys,
+                              PrimaryConnector primary) {
+        return new LivePlayback(proxy, restreamer, health, keys::of,
+                key -> "http://127.0.0.1:" + primary.get().getLocalPort() + "/relay/" + key);
+    }
+
+    @Bean
+    LogCipher logCipher(DataDirectoryLock lock, MediaFlowProperties p) throws IOException {
+        return new LogCipher(p.dataDirectory().resolve("log.key"));
     }
 
     @Bean
@@ -125,8 +145,8 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    AuditLog auditLog(DataDirectoryLock lock, MediaFlowProperties p, Clock clock) {
-        return new AuditLog(p.dataDirectory().resolve("audit.log"), clock);
+    AuditLog auditLog(DataDirectoryLock lock, MediaFlowProperties p, Clock clock, LogCipher cipher) {
+        return new AuditLog(p.dataDirectory().resolve("audit.log"), clock, cipher);
     }
 
     /** Applies what was added through the API before the engine reads its snapshot. */

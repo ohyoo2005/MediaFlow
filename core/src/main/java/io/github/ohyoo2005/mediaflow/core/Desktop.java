@@ -78,7 +78,11 @@ public final class Desktop {
     /** @return the stored token, creating a random one on the first start */
     public static String adminToken(Path data) throws IOException {
         var existing = readToken(data);
-        if (existing.isPresent()) return existing.get();
+        return existing.isPresent() ? existing.get() : replaceAdminToken(data);
+    }
+
+    /** A new random token in place of the stored one, which stops working. */
+    public static String replaceAdminToken(Path data) throws IOException {
         var bytes = new byte[24];
         new SecureRandom().nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
@@ -43,16 +44,17 @@ final class DesktopShell {
         }
     }
 
-    record Pages(URI player, URI admin) {}
+    /** The management address carries the token, which can be replaced while running. */
+    record Pages(URI player, Supplier<URI> admin) {}
 
     /** @param first the page to open now, or null when started in the background */
-    static void show(ConfigurableApplicationContext context, Pages pages, String token, URI first) {
+    static void show(ConfigurableApplicationContext context, Pages pages, Supplier<String> token, URI first) {
         if (GraphicsEnvironment.isHeadless()) return;
         var actions = new LinkedHashMap<String, Runnable>();
         actions.put("打开播放器", () -> browse(pages.player()));
-        actions.put("打开管理页面", () -> browse(pages.admin()));
+        actions.put("打开管理页面", () -> browse(pages.admin().get()));
         actions.put("复制管理令牌", () -> Toolkit.getDefaultToolkit().getSystemClipboard()
-                .setContents(new StringSelection(token), null));
+                .setContents(new StringSelection(token.get()), null));
         actions.put("退出 MediaFlow", () -> System.exit(SpringApplication.exit(context)));
         if (!tray(actions)) frame(actions);
         if (first != null) browse(first);
