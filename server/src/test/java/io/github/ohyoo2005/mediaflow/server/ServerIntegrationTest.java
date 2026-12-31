@@ -247,6 +247,9 @@ class ServerIntegrationTest {
         var page = send("GET", "/player/index.html", null);
         assertEquals(200, page.statusCode());
         assertTrue(page.headers().firstValue("Content-Security-Policy").orElse("").contains("connect-src 'self'"));
+        // the icon is an image on this server: without img-src the management page may not show it
+        assertTrue(send("GET", "/admin/index.html", null).headers().firstValue("Content-Security-Policy")
+                .orElse("").contains("img-src 'self'"));
     }
 
     @Test
