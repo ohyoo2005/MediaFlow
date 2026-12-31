@@ -122,7 +122,8 @@ function draw() {
   const file = config.file;
   $('file-note').textContent = `配置文件另有 ${file.grants.length} 项授权、${file.sources.length} 个来源、` +
     `${file.channels.length} 个频道（此处不可修改）。` +
-    (config.status === 'DAMAGED' ? ' 上次保存的界面配置已损坏，被移到 managed.tsv.damaged。' : '');
+    ({ DAMAGED: ' 上次保存的界面配置已损坏且没有可用备份，已移到 managed.tsv.damaged。',
+      RESTORED: ' 上次保存的界面配置已损坏，已自动恢复最近一次备份，请核对。' }[config.status] || '');
   $('savebar').hidden = !dirty;
 }
 
@@ -255,6 +256,14 @@ TABS.forEach((tab, i) => {
 function signedIn(value) {
   $('app').hidden = !value;
   $('login-page').hidden = value;
+  if (!value) $('wizard').hidden = true;
+}
+
+function drawSystem(system) {
+  $('open-player').href = system.player;
+  $('autostart-setting').hidden = system.autostart === null;
+  $('autostart').checked = system.autostart === true;
+  drawAddresses($('addresses'), system.playlists);
 }
 
 async function load() {
@@ -262,6 +271,12 @@ async function load() {
   dirty = false;
   draw();
   drawSettings(await api('settings'));
+  const system = await api('system');
+  drawSystem(system);
+  if (system.needsSetup && !sessionStorage.getItem('skip-setup')) {
+    showWizard(system);
+    return;
+  }
   signedIn(true);
   await monitor();
 }
@@ -335,6 +350,38 @@ $('reload').addEventListener('click', () => run(async () => { await load(); say(
 $('refresh').addEventListener('click', () => run(async () => { await api('refresh', 'POST'); say('已开始刷新'); await monitor(); }));
 $('cancel').addEventListener('click', () => run(async () => { await api('refresh', 'DELETE'); say('已请求取消'); }));
 $('logout').addEventListener('click', () => logout());
+$('autostart').addEventListener('change', event => run(async () => {
+  try {
+    await api('system/autostart', 'PUT', { enabled: event.target.checked });
+    say(event.target.checked ? '已设置开机自启' : '已取消开机自启');
+  } catch (e) {
+    event.target.checked = !event.target.checked;
+    throw e;
+  }
+}));
+$('export').addEventListener('click', () => {
+  const { grants, sources, channels } = config;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify({ grants, sources, channels }, null, 2)],
+    { type: 'application/json' }));
+  link.download = 'mediaflow-config.json';
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+$('import').addEventListener('click', () => $('import-file').click());
+$('import-file').addEventListener('change', event => run(async () => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file) return;
+  let saved;
+  try { saved = JSON.parse(await file.text()); } catch { throw new Error('这不是有效的配置文件'); }
+  const lists = ['grants', 'sources', 'channels'];
+  const valid = saved && lists.every(name => Array.isArray(saved[name])) &&
+    saved.channels.every(c => c && Array.isArray(c.aliases));
+  if (!valid) throw new Error('这不是有效的配置文件');
+  for (const name of lists) config[name] = saved[name];
+  changed('已载入备份内容，检查后点“保存修改”');
+}));
 window.addEventListener('beforeunload', event => { if (dirty) event.preventDefault(); });
 setInterval(() => { if (token && !$('app').hidden) run(monitor); }, 5000);
 
@@ -347,4 +394,4 @@ if (location.hash.startsWith('#token=')) {
   sessionStorage.setItem('token', token);
   history.replaceState(null, '', location.pathname);
 }
-if (token) run(load);
+if (token) window.addEventListener('DOMContentLoaded', () => run(load));

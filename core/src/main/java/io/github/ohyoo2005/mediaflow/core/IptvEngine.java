@@ -49,7 +49,6 @@ public final class IptvEngine {
             java.util.Set.of("unreachable", "timeout", "too_little_data", "ok");
 
     private final AuthorizationPolicy policy;
-    private final SafeFetcher fetcher;
     private volatile SafeFetcher sourceFetcher;
     private final Prober prober;
     private final ChannelCatalog catalog;
@@ -60,13 +59,14 @@ public final class IptvEngine {
     private final AtomicBoolean running = new AtomicBoolean();
     private volatile List<Stream> snapshot = List.of();
     private volatile Report lastReport;
+    private volatile boolean relaxSpeed;
+    private volatile List<String> guides = List.of();
     private final AtomicInteger done = new AtomicInteger();
     private volatile int total;
 
     public IptvEngine(AuthorizationPolicy policy, SafeFetcher fetcher, Prober prober, ChannelCatalog catalog,
                       List<Source> sources, Settings settings, Clock clock) throws IOException {
         this.policy = policy;
-        this.fetcher = fetcher;
         this.sourceFetcher = fetcher;
         this.prober = prober;
         this.catalog = catalog;
@@ -82,6 +82,17 @@ public final class IptvEngine {
     public IptvEngine sourcesVia(SafeFetcher other) {
         sourceFetcher = other;
         return this;
+    }
+
+    /** A channel with nothing fast enough then shows its slow streams instead of nothing. */
+    public IptvEngine relaxSpeedWhenEmpty(boolean relax) {
+        relaxSpeed = relax;
+        return this;
+    }
+
+    /** Guide addresses that the sources themselves declare, limited to authorized ones. */
+    public List<String> sourceGuides() {
+        return guides.stream().filter(u -> policy.check(u).allowed()).toList();
     }
 
     public record Unmatched(String name, int count) {}
@@ -216,6 +227,7 @@ public final class IptvEngine {
             var candidates = new LinkedHashMap<String, ChannelCatalog.Channel>();
             var strangers = new java.util.HashMap<String, Integer>();
             var logos = new java.util.HashMap<String, String>();
+            var declared = new java.util.LinkedHashSet<String>();
             for (Source source : sources) {
                 Loaded loaded = load(source);
                 record(source.id(), loaded.error());
@@ -224,6 +236,7 @@ public final class IptvEngine {
                     incomplete = true;
                     continue;
                 }
+                declared.addAll(loaded.guides());
                 for (Entry entry : loaded.entries()) {
                     var channel = catalog.match(entry.name());
                     if (channel.isEmpty()) {
@@ -242,6 +255,7 @@ public final class IptvEngine {
                     }
                 }
             }
+            guides = List.copyOf(declared);
             unmatched = strangers.entrySet().stream()
                     .map(e -> new Unmatched(e.getKey(), e.getValue()))
                     .sorted(Comparator.comparingInt((Unmatched u) -> -u.count()).thenComparing(Unmatched::name))
@@ -275,7 +289,11 @@ public final class IptvEngine {
     }
 
     /** @param entries null when neither the source nor a cached copy is usable */
-    private record Loaded(List<Entry> entries, String error) {}
+    private record Loaded(List<Entry> entries, String error, List<String> guides) {
+        Loaded(List<Entry> entries, String error) {
+            this(entries, error, List.of());
+        }
+    }
 
     /** Falls back to the last content that had entries; every entry is still authorized and probed. */
     private Loaded load(Source source) throws InterruptedException {
@@ -292,9 +310,10 @@ public final class IptvEngine {
                 try {
                     AtomicFiles.write(cache, content);
                 } catch (IOException e) {
-                    return new Loaded(entries, "cache not written: " + e.getClass().getSimpleName());
+                    return new Loaded(entries, "cache not written: " + e.getClass().getSimpleName(),
+                            SourceParser.guides(content));
                 }
-                return new Loaded(entries, null);
+                return new Loaded(entries, null, SourceParser.guides(content));
             }
             error = "no entries";
         } catch (SafeFetcher.Denied e) {
@@ -304,8 +323,9 @@ public final class IptvEngine {
         }
         try {
             if (Files.exists(cache)) {
-                var entries = SourceParser.parse(String.join("\n", AtomicFiles.readLenient(cache)), source.id());
-                return new Loaded(entries, error + " (using cached copy)");
+                String content = String.join("\n", AtomicFiles.readLenient(cache));
+                return new Loaded(SourceParser.parse(content, source.id()), error + " (using cached copy)",
+                        SourceParser.guides(content));
             }
         } catch (IOException e) {
             error = error + " (cache unreadable)";
@@ -318,7 +338,11 @@ public final class IptvEngine {
     }
 
     private String read(Source source) throws IOException, InterruptedException {
-        if (!isRemote(source)) return Files.readString(Path.of(source.location()), StandardCharsets.UTF_8);
+        if (!isRemote(source)) {
+            Path file = Importer.isStored(source.location())
+                    ? Importer.resolve(settings.dataDirectory(), source.location()) : Path.of(source.location());
+            return Files.readString(file, StandardCharsets.UTF_8);
+        }
         var result = sourceFetcher.fetch(source.location(), 5 * 1024 * 1024, Duration.ofSeconds(30), source.userAgent());
         if (result.truncated()) throw new IOException("source incomplete or too large");
         return new String(result.body(), StandardCharsets.UTF_8);
@@ -329,6 +353,7 @@ public final class IptvEngine {
                                                      Map<String, String> outcomes)
             throws IOException, InterruptedException {
         var results = new java.util.concurrent.ConcurrentHashMap<String, HealthStore.Health>();
+        var slow = new java.util.concurrent.ConcurrentHashMap<String, HealthStore.Health>();
         var failures = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
         var global = new Semaphore(Math.max(1, settings.concurrency()));
         var hosts = new java.util.concurrent.ConcurrentHashMap<String, Semaphore>();
@@ -359,11 +384,14 @@ public final class IptvEngine {
                     } else if (health.isFrozen(url)) {
                         failures.merge("frozen", 1, Integer::sum);
                         done.incrementAndGet();
-                    } else if (probeOne(url, hosts, global, results, failures, outcomes)) {
+                    } else if (probeOne(url, hosts, global, results, slow, failures, outcomes)) {
                         good++;
                     }
                     var channel = candidates.get(url);
-                    if (remaining.get(channel.id()).decrementAndGet() == 0) publishEarly(channel, candidates, results);
+                    if (remaining.get(channel.id()).decrementAndGet() == 0) {
+                        if (relaxSpeed) fillFromSlow(channel, candidates, results, slow);
+                        publishEarly(channel, candidates, results);
+                    }
                 }
                 return null;
             });
@@ -381,9 +409,19 @@ public final class IptvEngine {
         return results;
     }
 
+    private static void fillFromSlow(ChannelCatalog.Channel channel, Map<String, ChannelCatalog.Channel> candidates,
+                                     Map<String, HealthStore.Health> results,
+                                     Map<String, HealthStore.Health> slow) {
+        if (results.keySet().stream().anyMatch(u -> candidates.get(u).equals(channel))) return;
+        slow.forEach((url, health) -> {
+            if (candidates.get(url).equals(channel)) results.put(url, health);
+        });
+    }
+
     /** @return true when the stream is usable */
     private boolean probeOne(String url, Map<String, Semaphore> hosts, Semaphore global,
-                             Map<String, HealthStore.Health> results, Map<String, Integer> failures,
+                             Map<String, HealthStore.Health> results, Map<String, HealthStore.Health> slow,
+                             Map<String, Integer> failures,
                              Map<String, String> outcomes) throws InterruptedException {
         var host = hosts.computeIfAbsent(java.net.URI.create(url).getHost(),
                 h -> new Semaphore(Math.max(1, settings.perHost())));
@@ -400,6 +438,7 @@ public final class IptvEngine {
                 outcomes.put(url, unwanted == null ? m.reason() : unwanted);
                 if (unwanted != null) {
                     failures.merge(unwanted, 1, Integer::sum);
+                    if (unwanted.equals("too_slow")) slow.put(url, h);
                     return false;
                 }
                 results.put(url, h);

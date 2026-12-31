@@ -1,5 +1,25 @@
 # 运维
 
+## 应用包与数据
+| 系统 | 数据目录 |
+|---|---|
+| Windows | `%LOCALAPPDATA%\MediaFlow\data` |
+| macOS | `~/Library/Application Support/MediaFlow/data` |
+| Linux | `~/.local/share/mediaflow/data`（或 `$XDG_DATA_HOME`） |
+
+- 首次启动会从旧版位置（jar 旁的 `data/`、`~/.mediaflow/data`）复制数据，旧数据保留。
+- 可选配置文件放在数据目录旁的 `config/mediaflow.yml`。
+- 默认端口 8080，被占用时改用下一个空闲端口并记住（`data/port`）。
+- 开机自启在向导或“设置”里开关，只对当前用户生效；Linux 需要图形会话，服务器请用下面的 systemd。
+- 卸载：关闭自启，删除程序目录；要清除数据再删除数据目录。
+
+## 备份与恢复
+- 界面配置与设置每次覆盖前备份到 `data/backups/`（各保留 10 份）。
+- 从旧版本迁移时不删除任何文件：旧数据原样保留；新目录里原有的文件会并入，原目录改名为 `data.previous-序号`，确认无用后可手工删除。
+- 主文件损坏时自动用最近的可读备份恢复，页面会提示；都损坏时按空配置运行（默认拒绝），原文件保留。
+- “设置 → 导出配置”得到授权、来源、频道的 JSON；上传的列表文件在 `data/imports/`。完整备份请复制整个数据目录。
+
+## 服务器
 - 配置：`config/mediaflow.yml`，修改后重启。不要提交到 git。
 - 界面“设置”保存在 `data/settings.properties`（含 DNS 密钥，仅属主可读），立即生效；文件损坏时按默认值启动。
 - 抓取代理只用于订阅源与节目单，内网授权地址直连；经代理时公网域名由代理解析。代理不可达时记为来源失败并使用缓存。
@@ -19,10 +39,11 @@
   ```
 - 界面添加的内容在 `data/managed.tsv`，审计在 `data/audit.log`（超过 1 MB 轮换一份）。备份数据目录即可带走。
 - 令牌失败 10 次/分钟后该地址收到 429，一分钟后自动解除。
-- 状态里 `managedConfig=DAMAGED`：界面配置损坏，已移到 `managed.tsv.damaged`，当前只用配置文件。
+- 界面提示配置已损坏且无可用备份时：原文件在 `managed.tsv.damaged`，当前只用配置文件。
 - 在反向代理后面时，限流和审计看到的是代理地址。
 - 一个数据目录只能运行一个实例（`data/instance.lock`）。
-- 数据：`/app/data`（历史库、快照、健康记录、来源缓存），备份该目录即可；删除后下次刷新重建。
+- Docker 数据卷 `/app/data` 含界面配置、令牌与历史，请备份，不要随意删除。
+- Docker 忘记令牌：`docker compose exec mediaflow cat /app/data/admin-token`；配置了 `admin-token` 则以配置为准。
 - 手动刷新（宿主机，需配置 admin-token）：
   `curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
 - 指标：`mediaflow_streams_published`、`mediaflow_refresh_seconds{outcome}`、`mediaflow_candidates_rejected_total{reason}`。

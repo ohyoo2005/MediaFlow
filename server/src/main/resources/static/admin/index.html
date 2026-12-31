@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>MediaFlow 管理</title>
+  <link rel="icon" type="image/svg+xml" href="/player/icon.svg">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -12,7 +13,7 @@
 
   <div id="login-page">
     <form id="login">
-      <span class="mark" aria-hidden="true"></span>
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span>
       <h1>MediaFlow</h1>
       <p class="hint">家庭直播源管理</p>
       <label class="field"><span>管理令牌</span><input id="token" type="password" autocomplete="current-password" required></label>
@@ -21,10 +22,42 @@
     </form>
   </div>
 
+  <div id="wizard" hidden>
+    <div class="sheet">
+      <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span><strong>MediaFlow 初次设置</strong></div>
+      <ol id="steps"><li>添加直播源</li><li>确认授权</li><li>完成</li></ol>
+
+      <form id="step-1" novalidate>
+        <p class="hint">填写你有权使用的直播列表地址（M3U 或 TXT），或上传列表文件。本软件不内置任何直播源。</p>
+        <label class="field"><span>列表地址</span><input name="url" type="url" placeholder="https://…"></label>
+        <label class="check"><input name="lan" type="checkbox"><span>这个地址是家中的设备</span></label>
+        <label class="field"><span>或者选择列表文件</span><input name="file" type="file" accept=".m3u,.m3u8,.txt"></label>
+        <footer><button type="button" id="skip" class="link">跳过，稍后手动设置</button><button type="submit" class="primary">读取列表</button></footer>
+      </form>
+
+      <form id="step-2" novalidate hidden>
+        <p id="found" class="hint"></p>
+        <p class="hint">只勾选你确实有权播放的主机；未勾选的地址不会被访问。公网地址必须使用 HTTPS。</p>
+        <ul id="hosts"></ul>
+        <p><button type="button" id="allow-all">全部勾选</button></p>
+        <label class="field"><span>授权依据（必填，例如：我订阅的运营商服务、自家摄像头）</span><input name="basis" maxlength="500" required></label>
+        <label id="autostart-choice" class="check"><input name="autostart" type="checkbox" checked><span>开机后自动在后台运行</span></label>
+        <footer><button type="button" id="back">上一步</button><button type="submit" class="primary">完成设置</button></footer>
+      </form>
+
+      <div id="step-3" hidden>
+        <p>已经可以使用了。信号源会定时更新，无需再操作。</p>
+        <p class="hint">在电视盒子、手机等设备的播放软件里填写下面任一地址：</p>
+        <ul id="done-addresses" class="addresses"></ul>
+        <footer><button type="button" id="to-admin">进入管理页面</button><a id="done-player" class="button primary" target="_blank" rel="noopener">打开播放器</a></footer>
+      </div>
+    </div>
+  </div>
+
   <div id="app" class="layout" hidden>
     <aside>
       <div class="sider">
-      <div class="brand"><span class="mark" aria-hidden="true"></span><strong>MediaFlow</strong></div>
+      <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span><strong>MediaFlow</strong></div>
       <nav role="tablist" aria-label="管理分区" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/></svg><span>概览</span></button>
         <button type="button" role="tab" id="tab-grants" aria-controls="panel-grants"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.800-1.200-8-4.500-8-9V6z"/><path d="M8.500 12l2.500 2.500 4.500-4.500"/></svg><span>授权</span></button>
@@ -41,6 +74,7 @@
         <span id="secure" class="badge"></span>
         <span class="actions">
           <button id="cancel" type="button" hidden>取消刷新</button>
+          <a id="open-player" class="button" target="_blank" rel="noopener">打开播放器</a>
           <button id="refresh" type="button">立即刷新</button>
           <button id="logout" type="button" class="link">退出</button>
         </span>
@@ -94,6 +128,15 @@
         </section>
       </div>
       <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" class="panel" hidden>
+        <section class="card">
+          <div class="card-head"><h2>本机与其他设备</h2></div>
+          <div class="card-body"><label id="autostart-setting" class="switch"><input id="autostart" type="checkbox" role="switch"><span>开机后自动在后台运行</span></label>
+            <p class="hint">其他设备使用的订阅地址：</p><ul id="addresses" class="addresses"></ul></div>
+        </section><section class="card">
+          <div class="card-head"><h2>备份与恢复</h2></div>
+          <div class="card-body"><p class="hint">界面里的授权、来源和频道每次修改前都会自动备份。也可以导出一份自己保存；上传过的列表文件不在其中。</p>
+            <p class="actions"><button type="button" id="export">导出配置</button><button type="button" id="import">导入配置</button><input id="import-file" type="file" accept="application/json,.json" hidden></p></div>
+        </section>
         <form id="settings" novalidate>
           <section class="card">
           <div class="card-head"><h2>信号源更新</h2></div>
@@ -141,5 +184,6 @@
     </form>
   </dialog>
   <script src="app.js"></script>
+  <script src="wizard.js"></script>
 </body>
 </html>
