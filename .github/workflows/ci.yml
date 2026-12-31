@@ -148,8 +148,10 @@ jobs:
         env:
           MEDIAFLOW_DOMAIN: localhost  # Caddy uses its internal CA here instead of Let's Encrypt
         run: |
-          sudo ss -ltnp | grep -E ':(80|443) ' || true  # who holds the ports, if they are taken
-          docker compose -f compose.yml -f compose.tls.yml up -d --no-build
+          # the runner has its own process on 127.0.0.2:443, so publish on 127.0.0.1 only
+          printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > "$RUNNER_TEMP/ports.yml"
+          export COMPOSE_FILE="compose.yml:compose.tls.yml:$RUNNER_TEMP/ports.yml"
+          docker compose up -d --no-build
           for i in $(seq 1 45); do
             curl -fsSk https://localhost/actuator/health && break
             sleep 2
@@ -161,6 +163,8 @@ jobs:
           ! curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health
       - name: Show logs
         if: failure()
+        env:
+          MEDIAFLOW_DOMAIN: localhost
         run: |
           docker logs mf || true
           docker compose -f compose.yml -f compose.tls.yml logs

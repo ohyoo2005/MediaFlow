@@ -145,4 +145,17 @@ class DataSafetyTest {
         assertFalse(AppData.migrate(List.of(old), old));
         assertEquals("cfg", Files.readString(old.resolve("managed.tsv")));
     }
+
+    @Test
+    void m2_filesAlreadyInTheNewDirectoryAreNeverDeleted() throws IOException {
+        Path old = legacy();
+        Path now = Files.createDirectories(dir.resolve("new/data/logos")).getParent();
+        Files.writeString(now.resolve("logos/mine.png"), "logo");
+        Files.writeString(now.resolve("acme-notes.txt"), "note");
+        assertTrue(AppData.migrate(List.of(old), now));
+        assertEquals("cfg", Files.readString(now.resolve("managed.tsv")));
+        assertEquals("logo", Files.readString(now.resolve("logos/mine.png")));
+        assertEquals("note", Files.readString(now.resolve("acme-notes.txt")));
+        assertEquals("logo", Files.readString(dir.resolve("new/data.previous-1/logos/mine.png")));
+    }
 }
