@@ -50,8 +50,9 @@ class HttpsFilter extends OncePerRequestFilter {
             String query = request.getQueryString();
             int port = properties.httpsPort();
             response.setStatus(308);
-            response.setHeader("Location", "https://" + settings.current().domain()
-                    + (port == 443 ? "" : ":" + port) + path
+            String authority = settings.current().domain() + (port == 443 ? "" : ":" + port);
+            // the slash is written here, so nothing from the request can extend the host name
+            response.setHeader("Location", "https://" + authority + "/" + path.substring(1)
                     + (query == null ? "" : "?" + query));
         } else if (onChallengePort) {
             response.sendError(HttpServletResponse.SC_NOT_FOUND); // that port serves challenges only
