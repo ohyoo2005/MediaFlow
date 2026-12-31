@@ -21,7 +21,9 @@ jobs:
           cache: maven
       - name: Install FFmpeg for the media inspection test
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Build, test and check coverage
+      - name: Lint the web pages
+        run: sh build/lint-web.sh
+      - name: Build, test, check coverage, dead and duplicated code
         run: mvn -B -ntp verify
       - uses: actions/upload-artifact@v7
         with:
