@@ -3,6 +3,7 @@ package io.github.ohyoo2005.mediaflow.server;
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.ConfigService;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.LivePlayback;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.Playlists;
 import io.github.ohyoo2005.mediaflow.core.Restreamer;
@@ -74,12 +75,29 @@ public class IptvController {
         return properties.sources().isEmpty() && config.current().sources().isEmpty();
     }
 
+    /** {@code mode=auto}: one entry per channel, switched between lines by the server. */
     @GetMapping(value = "/playlist.m3u", produces = "audio/x-mpegurl;charset=UTF-8")
-    ResponseEntity<String> m3u(@RequestParam(required = false) String ip) {
+    ResponseEntity<String> m3u(@RequestParam(required = false) String ip,
+                               @RequestParam(required = false) String mode,
+                               @RequestParam(required = false) String q) {
         var streams = streams(ip);
-        if (streams == null) return ResponseEntity.badRequest().build();
+        if (streams == null || !(mode == null || mode.equals("auto"))) return ResponseEntity.badRequest().build();
         String guide = jobs.epg() == null ? null : base() + "/epg.xml" + keys.tokenQuery();
-        return ResponseEntity.ok(Playlists.m3u(streams, guide, playUrl(), logoUrl()));
+        if (mode == null) return ResponseEntity.ok(Playlists.m3u(streams, guide, playUrl(), logoUrl()));
+        return ResponseEntity.ok(Playlists.m3u(perChannel(streams), guide, channelUrl("smooth".equals(q)), logoUrl()));
+    }
+
+    private static List<IptvEngine.Stream> perChannel(List<IptvEngine.Stream> streams) {
+        var first = new LinkedHashMap<String, IptvEngine.Stream>();
+        streams.forEach(s -> first.putIfAbsent(s.channelId(), s));
+        return List.copyOf(first.values());
+    }
+
+    private Function<IptvEngine.Stream, String> channelUrl(boolean smooth) {
+        String base = base();
+        String token = keys.tokenQuery();
+        String query = smooth ? token + (token.isEmpty() ? "?" : "&") + "q=smooth" : token;
+        return s -> base + "/live/" + s.channelId() + "/index.m3u8" + query;
     }
 
     @GetMapping(value = "/playlist.txt", produces = "text/plain;charset=UTF-8")
@@ -175,7 +193,10 @@ public class IptvController {
     @GetMapping("/api/v1/restreams")
     List<Restream> restreams() {
         var names = new HashMap<String, String>();
-        engine.streams().forEach(s -> names.put(keys.of(s), s.name()));
+        engine.streams().forEach(s -> {
+            names.put(keys.of(s), s.name());
+            names.put(keys.of(s) + LivePlayback.SMOOTH, s.name() + "（流畅）");
+        });
         return restreamer.status().stream().map(r -> new Restream(names.getOrDefault(r.key(), r.key()),
                 r.running(), r.failures(), r.lastError())).toList();
     }
