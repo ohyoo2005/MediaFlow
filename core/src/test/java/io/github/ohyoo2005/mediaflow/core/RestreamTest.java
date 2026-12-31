@@ -110,7 +110,7 @@ class RestreamTest {
     }
 
     @Test
-    @SuppressWarnings("try") // constructing it is what cleans up
+    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"}) // constructing it is what cleans up
     void r4_leftoversAreRemovedAtStartup() throws Exception {
         Path stale = Files.createDirectories(dir.resolve("hls/old"));
         Files.writeString(stale.resolve("index1.ts"), "x");
