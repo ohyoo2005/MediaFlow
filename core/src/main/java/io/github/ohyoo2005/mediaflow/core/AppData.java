@@ -44,7 +44,10 @@ public final class AppData {
         Path partial = data.resolveSibling(data.getFileName() + ".migrating");
         delete(partial);
         copy(source.get(), partial);
-        delete(data); // holds nothing worth keeping, checked above
+        if (Files.exists(data)) {
+            copy(data, partial); // what is already in the new place wins
+            retire(data);
+        }
         Files.move(partial, data, StandardCopyOption.ATOMIC_MOVE);
         return true;
     }
@@ -68,11 +71,26 @@ public final class AppData {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
                 if (!NOT_DATA.contains(file.getFileName().toString())) {
-                    Files.copy(file, to.resolve(from.relativize(file)), StandardCopyOption.COPY_ATTRIBUTES);
+                    Files.copy(file, to.resolve(from.relativize(file)), StandardCopyOption.COPY_ATTRIBUTES,
+                            StandardCopyOption.REPLACE_EXISTING);
                 }
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /** Removes an empty directory tree; anything holding a file is kept under another name. */
+    private static void retire(Path directory) throws IOException {
+        try (var files = Files.walk(directory)) {
+            if (files.allMatch(Files::isDirectory)) {
+                delete(directory);
+                return;
+            }
+        }
+        int n = 1;
+        while (Files.exists(directory.resolveSibling(directory.getFileName() + ".previous-" + n))) n++;
+        Files.move(directory, directory.resolveSibling(directory.getFileName() + ".previous-" + n),
+                StandardCopyOption.ATOMIC_MOVE);
     }
 
     private static void delete(Path path) throws IOException {
