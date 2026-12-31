@@ -75,6 +75,36 @@ class RestreamTest {
     }
 
     @Test
+    void s1_smoothPlaybackTranscodesSmallWhateverTheDefaultIs() throws Exception {
+        try (var restreamer = restreamer(ffmpeg("sleep 30"), Restreamer.Video.COPY, 0)) {
+            assertNotNull(restreamer.openSmooth("sd", "http://127.0.0.1:9/live.ts", "http://127.0.0.1:8080/relay/k"));
+            String command = starts().getFirst();
+            assertTrue(command.contains("-c:v libx264"), command);
+            assertTrue(command.contains("min(480,ih)"), command);
+            assertTrue(command.contains("-maxrate 1200k"), command);
+        }
+    }
+
+    @Test
+    void s2_noNewRestreamOnAnAlmostFullDisk() throws Exception {
+        try (var restreamer = restreamer(ffmpeg("sleep 30"), Restreamer.Video.COPY, 0).freeSpace(() -> 1024)) {
+            assertNull(restreamer.open("a", "rtsp://127.0.0.1/cam"));
+            assertTrue(restreamer.status().getFirst().lastError().contains("disk"));
+        }
+    }
+
+    @Test
+    void s3_theErrorLogOfARunningProcessIsBounded() throws Exception {
+        try (var restreamer = restreamer(ffmpeg("head -c 3000000 /dev/zero >&2; sleep 30"),
+                Restreamer.Video.COPY, 0)) {
+            Path directory = restreamer.open("a", "rtsp://127.0.0.1/cam");
+            starts();
+            restreamer.watch();
+            assertTrue(Files.size(directory.resolve("ffmpeg.log")) < 1_100_000);
+        }
+    }
+
+    @Test
     void r1_missingFfmpegIsReportedNotThrown() throws Exception {
         try (var restreamer = restreamer(dir.resolve("nope").toString(), Restreamer.Video.COPY, 0)) {
             assertNull(restreamer.open("a", "rtsp://127.0.0.1/cam"));

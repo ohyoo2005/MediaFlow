@@ -1,6 +1,7 @@
 package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.AuthThrottle;
+import io.github.ohyoo2005.mediaflow.core.Networks;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,7 +16,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Management endpoints need the admin token (loopback only when none is configured).
- * Playlists and the guide need the playlist token when one is configured.
+ * Playlists and the guide need the playlist token when one is configured;
+ * without one, they are served to private networks only.
  */
 @Component
 public class AccessFilter extends OncePerRequestFilter {
@@ -25,7 +27,7 @@ public class AccessFilter extends OncePerRequestFilter {
             + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     private static final int UPLOAD_LIMIT = 6 * 1024 * 1024;
 
-    private final String adminToken;
+    private final AdminToken adminToken;
     private final String playlistToken;
 
     private static final int BODY_LIMIT = 1024 * 1024;
@@ -36,7 +38,7 @@ public class AccessFilter extends OncePerRequestFilter {
 
     AccessFilter(MediaFlowProperties properties, AdminToken token, Clock clock) {
         this.throttle = new AuthThrottle(clock);
-        this.adminToken = token.value();
+        this.adminToken = token;
         this.playlistToken = properties.playlistToken();
     }
 
@@ -72,20 +74,26 @@ public class AccessFilter extends OncePerRequestFilter {
                 && !matches(request.getParameter("token"), playlistToken)) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return;
+        } else if (playlistToken.isEmpty() && (isPlaylist(path) || isStream(path))
+                && !Networks.isPrivate(InetAddress.getByName(request.getRemoteAddr()))) {
+            // without a token nothing is given to the internet, however the port became reachable
+            response.sendError(HttpServletResponse.SC_FORBIDDEN);
+            return;
         }
         chain.doFilter(request, response);
     }
 
     /** @return the status to answer with, or 0 to let the request through */
     private int refusal(HttpServletRequest request) throws IOException {
-        if (adminToken.isEmpty()) {
+        String expected = adminToken.value();
+        if (expected.isEmpty()) {
             return InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
                     ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
         }
         String client = request.getRemoteAddr();
         if (throttle.blocked(client)) return 429;
         String header = request.getHeader("Authorization");
-        if (matches(header, "Bearer " + adminToken)) return 0;
+        if (matches(header, "Bearer " + expected)) return 0;
         if (header != null) throttle.failed(client);
         return HttpServletResponse.SC_UNAUTHORIZED;
     }
@@ -97,7 +105,12 @@ public class AccessFilter extends OncePerRequestFilter {
 
     private static boolean isPlaylist(String path) {
         return path.startsWith("/playlist.") || path.startsWith("/epg.") || path.startsWith("/logos/")
-                || path.startsWith("/player/playlist.");
+                || path.startsWith("/player/playlist.") || path.startsWith("/live/");
+    }
+
+    /** Addresses that carry their own unguessable key. */
+    private static boolean isStream(String path) {
+        return path.startsWith("/play/") || path.startsWith("/hls/");
     }
 
     private static boolean matches(String actual, String expected) {

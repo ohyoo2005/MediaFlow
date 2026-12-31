@@ -23,6 +23,9 @@ public final class PlaybackProxy {
 
     public record Media(String type, byte[] body) {}
 
+    /** @param line the stream whose playlist led here, so that a failure can be held against it */
+    private record Target(String url, String line) {}
+
     private static final String PLAYLIST = "application/vnd.apple.mpegurl";
     private static final int LIMIT = 32 * 1024 * 1024;
     private static final Pattern URI_ATTRIBUTE = Pattern.compile("URI=\"([^\"]*)\"");
@@ -30,10 +33,16 @@ public final class PlaybackProxy {
     private final SafeFetcher fetcher;
     private final String prefix;
     private final SecretKeySpec secret;
-    private final Map<String, String> targets;
+    private final Map<String, Target> targets;
+    private final LineHealth health;
 
     /** @param prefix the path under which {@link #resource} is served */
     public PlaybackProxy(SafeFetcher fetcher, String prefix, int capacity) {
+        this(fetcher, prefix, capacity, new LineHealth(java.time.Clock.systemUTC()));
+    }
+
+    public PlaybackProxy(SafeFetcher fetcher, String prefix, int capacity, LineHealth health) {
+        this.health = health;
         this.fetcher = fetcher;
         this.prefix = prefix;
         var key = new byte[32];
@@ -43,7 +52,7 @@ public final class PlaybackProxy {
             private static final long serialVersionUID = 1L;
 
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, Target> eldest) {
                 return size() > capacity;
             }
         };
@@ -55,19 +64,31 @@ public final class PlaybackProxy {
         try (InputStream in = fetcher.open(url)) {
             if (!isPlaylist(in.readNBytes(16))) return Optional.empty();
         }
-        return Optional.of(playlist(fetcher.fetch(url, LIMIT, Duration.ofSeconds(20))));
+        return Optional.of(playlist(fetcher.fetch(url, LIMIT, Duration.ofSeconds(20)), url));
     }
 
     /** @return empty for a token this run never handed out, or has forgotten */
     public Optional<Media> resource(String token) throws IOException, InterruptedException {
-        String url;
+        Target target;
         synchronized (targets) {
-            url = targets.get(token);
+            target = targets.get(token);
         }
-        if (url == null) return Optional.empty();
-        var result = fetcher.fetch(url, LIMIT, Duration.ofSeconds(20));
-        if (isPlaylist(result.body())) return Optional.of(playlist(result));
-        if (result.truncated()) throw new IOException("segment incomplete or too large");
+        if (target == null) return Optional.empty();
+        SafeFetcher.Result result;
+        try {
+            result = fetcher.fetch(target.url(), LIMIT, Duration.ofSeconds(20));
+            if (result.truncated()) throw new IOException("segment incomplete or too large");
+        } catch (SafeFetcher.Denied denied) {
+            throw denied;
+        } catch (IOException e) {
+            health.failed(target.line());
+            throw e;
+        }
+        if (isPlaylist(result.body())) {
+            var media = playlist(result, target.line());
+            if (health.stale(target.url(), media.body())) health.failed(target.line());
+            return Optional.of(media);
+        }
         String path = result.finalUri().getPath();
         String type = path.endsWith(".m4s") || path.endsWith(".mp4") ? "video/mp4"
                 : path.endsWith(".aac") ? "audio/aac" : path.endsWith(".vtt") ? "text/vtt" : "video/mp2t";
@@ -79,7 +100,7 @@ public final class PlaybackProxy {
                 .replace("\uFEFF", "").startsWith("#EXTM3U");
     }
 
-    private Media playlist(SafeFetcher.Result result) throws IOException {
+    private Media playlist(SafeFetcher.Result result, String origin) throws IOException {
         if (result.truncated()) throw new IOException("playlist incomplete or too large");
         URI base = result.finalUri();
         var out = new StringBuilder();
@@ -94,19 +115,19 @@ public final class PlaybackProxy {
                 var rewritten = new StringBuilder();
                 while (attribute.find()) {
                     attribute.appendReplacement(rewritten, java.util.regex.Matcher.quoteReplacement(
-                            "URI=\"" + handOut(base, attribute.group(1)) + "\""));
+                            "URI=\"" + handOut(base, attribute.group(1), origin) + "\""));
                 }
                 attribute.appendTail(rewritten);
                 out.append(rewritten);
             } else if (!line.isEmpty()) {
-                out.append(handOut(base, line));
+                out.append(handOut(base, line, origin));
             }
             out.append('\n');
         }
         return new Media(PLAYLIST, out.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    private String handOut(URI base, String reference) throws IOException {
+    private String handOut(URI base, String reference, String origin) throws IOException {
         String url;
         try {
             url = base.resolve(reference).toString();
@@ -123,7 +144,7 @@ public final class PlaybackProxy {
             throw new IllegalStateException(e);
         }
         synchronized (targets) {
-            targets.put(token, url);
+            targets.put(token, new Target(url, origin));
         }
         return prefix + token;
     }

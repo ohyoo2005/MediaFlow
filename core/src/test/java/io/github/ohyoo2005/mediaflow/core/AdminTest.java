@@ -56,7 +56,7 @@ class AdminTest {
         final IptvEngine engine;
 
         Service(Path data, ConfigService.Base base, Path auditFile) throws IOException {
-            audit = new AuditLog(auditFile, Clock.systemUTC());
+            audit = new AuditLog(auditFile, Clock.systemUTC(), new LogCipher(auditFile.resolveSibling("log.key")));
             config = new ConfigService(base, new ManagedConfigStore(data.resolve("managed.tsv")), audit,
                     policy, catalog);
             engine = new IptvEngine(policy, fetcher, new Prober(fetcher, java.time.Duration.ofSeconds(5), "true"),
@@ -160,7 +160,7 @@ class AdminTest {
 
     @Test
     void auditIsNewestFirstWithoutLineInjection() throws Exception {
-        var audit = new AuditLog(dir.resolve("audit.log"), Clock.systemUTC());
+        var audit = new AuditLog(dir.resolve("audit.log"), Clock.systemUTC(), new LogCipher(dir.resolve("log.key")));
         audit.record("a", "first", "x");
         audit.record("b", "second", "y\nfake\tline");
         var records = audit.recent(5);

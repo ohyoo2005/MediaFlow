@@ -23,7 +23,10 @@ public final class AuditLog {
     private final Path file;
     private final Clock clock;
 
-    public AuditLog(Path file, Clock clock) {
+    private final LogCipher cipher;
+
+    public AuditLog(Path file, Clock clock, LogCipher cipher) {
+        this.cipher = cipher;
         this.file = file;
         this.clock = clock;
     }
@@ -33,17 +36,23 @@ public final class AuditLog {
         if (Files.isRegularFile(file) && Files.size(file) > ROTATE_AT) {
             Files.move(file, previous(), StandardCopyOption.REPLACE_EXISTING);
         }
-        String line = String.join("\t", clock.instant().toString(), field(actor), field(action), field(detail)) + "\n";
+        String line = cipher.seal(LogCipher.redact(
+                String.join("\t", clock.instant().toString(), field(actor), field(action), field(detail)))) + "\n";
         Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
 
     /** Newest first. */
     public synchronized List<Record> recent(int limit) {
         var records = new ArrayList<Record>();
+        boolean encrypted = false;
         for (Path path : List.of(previous(), file)) {
             if (!Files.isRegularFile(path)) continue;
             try {
-                for (String line : AtomicFiles.readLenient(path)) {
+                for (String stored : AtomicFiles.readLenient(path)) {
+                    boolean sealed = stored.startsWith(LogCipher.PREFIX);
+                    encrypted |= sealed;
+                    // plain lines are history from before encryption; one that follows it was planted
+                    String line = sealed ? cipher.open(stored).orElse("") : encrypted ? "" : stored;
                     var p = line.split("\t", -1);
                     if (p.length != 4) continue;
                     try {
