@@ -4,7 +4,6 @@ import java.awt.AWTException;
 import java.awt.Color;
 import java.awt.Desktop;
 import java.awt.FlowLayout;
-import java.awt.GradientPaint;
 import java.awt.GraphicsEnvironment;
 import java.awt.MenuItem;
 import java.awt.PopupMenu;
@@ -75,15 +74,15 @@ final class DesktopShell {
         }
     }
 
-    /** The television mark of the web pages, white on the accent colour so it shows on any tray. */
+    /** The television mark of the web pages, ivory on pine green so it shows on any tray. */
     private static BufferedImage logo() {
         var image = new BufferedImage(48, 48, BufferedImage.TYPE_INT_ARGB);
         var g = image.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setPaint(new GradientPaint(0, 0, new Color(0x1677ff), 48, 48, new Color(0x0e9fb5)));
+        g.setColor(new Color(0x1f4d45));
         g.fillRoundRect(0, 0, 48, 48, 14, 14);
         g.scale(2, 2);
-        g.setColor(Color.WHITE);
+        g.setColor(new Color(0xf4eee1));
         var screen = new Area(new RoundRectangle2D.Double(4, 7.9, 16, 11, 4, 4));
         screen.subtract(new Area(new Rectangle2D.Double(6, 9.9, 12, 7)));
         g.fill(screen);

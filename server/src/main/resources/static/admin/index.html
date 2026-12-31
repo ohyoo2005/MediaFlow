@@ -18,7 +18,7 @@
       <p class="hint">家庭直播源管理</p>
       <label class="field"><span>管理令牌</span><input id="token" type="password" autocomplete="current-password" required></label>
       <button type="submit" class="primary block">进入</button>
-      <p class="hint">双击启动时，右键托盘图标可复制令牌；否则见配置文件 <code>mediaflow.admin-token</code>。</p>
+      <p class="hint">电脑上双击启动的：右键托盘图标，选“复制管理令牌”。服务器部署的：查看数据目录里的 <code>admin-token</code> 文件。</p>
     </form>
   </div>
 
@@ -131,11 +131,16 @@
         <section class="card">
           <div class="card-head"><h2>本机与其他设备</h2></div>
           <div class="card-body"><label id="autostart-setting" class="switch"><input id="autostart" type="checkbox" role="switch"><span>开机后自动在后台运行</span></label>
-            <p class="hint">其他设备使用的订阅地址：</p><ul id="addresses" class="addresses"></ul></div>
+            <p class="hint">在电视或手机的播放软件里填下面的地址。线路卡顿或失效时会自动切换。</p><ul id="addresses" class="addresses"></ul></div>
         </section><section class="card">
           <div class="card-head"><h2>备份与恢复</h2></div>
           <div class="card-body"><p class="hint">界面里的授权、来源和频道每次修改前都会自动备份。也可以导出一份自己保存；上传过的列表文件不在其中。</p>
             <p class="actions"><button type="button" id="export">导出配置</button><button type="button" id="import">导入配置</button><input id="import-file" type="file" accept="application/json,.json" hidden></p></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>安全与诊断</h2></div>
+          <div class="card-body"><p class="hint">怀疑令牌泄露时请更换，旧令牌立即失效。运行日志在磁盘上是加密的，下载的是解密后的副本，发给他人前请先检查。</p>
+            <p class="actions"><button type="button" id="replace-token">更换管理令牌</button><button type="button" id="download-log">下载运行日志</button></p></div>
         </section>
         <form id="settings" novalidate>
           <section class="card">

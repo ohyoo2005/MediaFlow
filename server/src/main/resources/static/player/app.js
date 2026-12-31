@@ -8,6 +8,7 @@
 const APP = 'MediaFlow';
 const DEAD_TTL = 7 * 86400 * 1000;     // failed channels are retried after a week
 const START_TIMEOUT = 18000;           // ms to wait for a stream to start
+const STALL_TIMEOUT = 12000;           // ms of buffering before something else is tried
 const CHUNK = 250;                     // rows rendered per batch
 const HISTORY_DEFAULT = 100;
 const HISTORY_MIN = 1;
@@ -155,7 +156,7 @@ function resolveEntry(raw, p) {
    State
    ===================================================================== */
 let settings = Object.assign(
-  { hideDead: true, autoSkip: false, autoResume: true, fontSize: 'm', merge: 'id', historyMax: HISTORY_DEFAULT, theme: 'Stendhal', dvrEnabled: true, epgEnabled: true },
+  { smooth: false, hideDead: true, autoSkip: false, autoResume: true, fontSize: 'm', merge: 'id', historyMax: HISTORY_DEFAULT, theme: 'Stendhal', dvrEnabled: true, epgEnabled: true },
   store.get('settings', {})
 );
 delete settings.fsMode;
@@ -725,7 +726,7 @@ function flashName() {
 let hls = null, run = 0, attempt = 0, cur = null, curStream = null;
 let tried = new Set(), opts = {}, failInfo = { total: 0, geo: 0, last: null };
 let timer = null, playing = false, runPlayed = false, recordPending = false;
-let recoveries = 0, netRetries = 0, skipChain = 0, bitrate = 0, ignoreVol = false;
+let smoothNow = false, stallTimer = 0, recoveries = 0, netRetries = 0, skipChain = 0, bitrate = 0, ignoreVol = false;
 let mediaRecorder = null, recordStream = null, recordedChunks = [], recordingStartedAt = 0, recordingChannelName = '';
 let recordRaf = 0, recordLastTc = '', recordingUrl = null, recordFinalizing = false;
 const recordFormats = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
@@ -863,6 +864,7 @@ function teardown() {
     try { hls.destroy(); } catch (_) {}
     hls = null;
   }
+  clearTimeout(stallTimer);
   clearTextTracks();
   video.pause();
   video.removeAttribute('src');
@@ -892,7 +894,7 @@ function play(ch, o = {}) {
   run++;
   // A failed channel is only shown while it is the playing one, so the cached list may change
   if (settings.hideDead && ((cur && dead[cur.uid]) || dead[ch.uid])) bumpList();
-  cur = ch; opts = o;
+  cur = ch; opts = o; smoothNow = settings.smooth;
   tried = new Set(); failInfo = { total: 0, geo: 0, last: null };
   runPlayed = false; recordPending = o.record !== false;
   if (!o.auto) skipChain = 0;
@@ -932,8 +934,20 @@ function nextStream(r) {
   startStream(r, next);
 }
 
+/** Buffering that does not end: another line first, then the small transcode of this one. */
+function onStall(r, a) {
+  if (r !== run || a !== attempt) return;
+  if (candidates().some(s => !tried.has(s.url))) return failStream(r, a, 'timeout', '缓冲超过 ' + STALL_TIMEOUT / 1000 + ' 秒');
+  if (smoothNow) return;
+  smoothNow = true;
+  setNote('网络或设备较慢，已改用流畅模式。');
+  startStream(r, curStream);
+}
+
 function startStream(r, stream) {
   const a = ++attempt;
+  const source = smoothNow ? stream.url + (stream.url.includes('?') ? '&' : '?') + 'q=smooth' : stream.url;
+  clearTimeout(stallTimer);
 
   curStream = stream; bitrate = 0; playing = false; recoveries = 0; netRetries = 0;
   updateEpg();
@@ -971,10 +985,10 @@ function startStream(r, stream) {
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR && recoveries++ < 1) { setStatus('loading', '正在恢复…'); hh.recoverMediaError(); return; }
       failStream(r, a, 'error', d.details);
     });
-    hh.loadSource(stream.url);
+    hh.loadSource(source);
     hh.attachMedia(video);
   } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-    video.src = stream.url;
+    video.src = source;
     startPlayback(r, a);
   } else {
     failStream(r, a, 'error', window.Hls ? '此浏览器无法播放' : '播放组件加载失败，请刷新页面');
@@ -1038,6 +1052,7 @@ on('playing', () => {
   if (!curStream) return;
   clearTimeout(timer);
   playing = true; runPlayed = true; skipChain = 0;
+  clearTimeout(stallTimer);
   setStatus('', '');                    // no “playing” message: the picture says it
   updateDetails();
   if (dead[cur.uid]) {
@@ -1049,7 +1064,14 @@ on('playing', () => {
   if (recordPending) { recordPending = false; addHistory(cur, curStream.url); pushRecent(cur); }
   markActive();
 });
-on('waiting', () => { if (playing) setStatus('loading', '缓冲中…'); });
+on('pause', () => clearTimeout(stallTimer));   // paused by the viewer is not stalled
+on('waiting', () => {
+  if (!playing) return;
+  setStatus('loading', '缓冲中…');
+  const r = run, a = attempt;
+  clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => onStall(r, a), STALL_TIMEOUT);
+});
 on('loadedmetadata', () => { updateDetails(); buildNativeSubs(v); });
 if (v.textTracks) {
   v.textTracks.addEventListener('addtrack', () => { if (v === video) buildNativeSubs(v); });
@@ -1501,6 +1523,7 @@ const bindCheck = (id, key) => {
 const themeInput = $('opt-theme');
 themeInput.value = THEMES.includes(settings.theme) ? settings.theme : 'midnight';
 themeInput.onchange = () => { settings.theme = themeInput.value; applyTheme(); syncVisibleLogoModes(); saveSettings(); };
+bindCheck('opt-smooth', 'smooth');
 bindCheck('opt-hideDead', 'hideDead');
 bindCheck('opt-autoSkip', 'autoSkip');
 bindCheck('opt-autoResume', 'autoResume');

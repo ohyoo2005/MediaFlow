@@ -112,7 +112,7 @@ function remove(list, name) {
 
 function draw() {
   table('grants', ['标识', '主机', '路径', '依据', '有效期', '范围'], config.grants,
-    g => [g.id, g.host, g.pathPrefix || '全部', g.basis, g.validUntil || '长期',
+    g => [g.id, g.host, g.pathPrefix || '全部', g.basis, validity(g.validUntil),
       g.lan ? ['内网', 'good'] : ['公网', '']],
     '还没有界面添加的授权', remove('grants', g => g.id));
   table('sources', ['标识', '地址', 'User-Agent'], config.sources,
@@ -125,6 +125,17 @@ function draw() {
     ({ DAMAGED: ' 上次保存的界面配置已损坏且没有可用备份，已移到 managed.tsv.damaged。',
       RESTORED: ' 上次保存的界面配置已损坏，已自动恢复最近一次备份，请核对。' }[config.status] || '');
   $('savebar').hidden = !dirty;
+}
+
+/** Days left of a grant; its channels disappear after the last one. */
+function daysLeft(date) {
+  return Math.floor((new Date(date + 'T23:59:59') - Date.now()) / 86400000);
+}
+
+function validity(date) {
+  if (!date) return '长期';
+  const days = daysLeft(date);
+  return days < 0 ? [date + ' 已过期', 'bad'] : days <= 14 ? [date + ' 即将到期', 'warn'] : date;
 }
 
 function tile(label, value, note, kind = '') {
@@ -146,6 +157,8 @@ function drawStatus(status, missing, sources) {
     tile('画质检测', status.mediaInspection ? '可用' : '不可用',
       status.mediaInspection ? '分辨率与编码' : '请安装 FFmpeg', status.mediaInspection ? 'good' : 'warn')
   ];
+  const ending = (config ? config.grants : []).filter(g => g.validUntil && daysLeft(g.validUntil) <= 14).length;
+  if (ending) tiles.push(tile('授权到期', String(ending), '14 天内到期或已过期', 'warn'));
   if (!status.historyAvailable) tiles.push(tile('历史记录', '不可用', '检查磁盘与权限', 'bad'));
   if (status.tls) {
     const [text, kind] = CERTIFICATE[status.tls.state] || [status.tls.state, 'warn'];
@@ -264,6 +277,8 @@ function drawSystem(system) {
   $('autostart-setting').hidden = system.autostart === null;
   $('autostart').checked = system.autostart === true;
   drawAddresses($('addresses'), system.playlists);
+  $('replace-token').hidden = !system.tokenReplaceable;
+  $('download-log').hidden = !system.logs;
 }
 
 async function load() {
@@ -299,6 +314,26 @@ $('login').addEventListener('submit', event => {
   $('token').value = '';
   run(async () => { say(''); select('overview'); await load(); sessionStorage.setItem('token', token); });
 });
+
+function download(name, type, text) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+$('replace-token').addEventListener('click', () => run(async () => {
+  if (!window.confirm('更换后，其他已登录的浏览器需要用新令牌重新登录。继续？')) return;
+  token = (await api('system/token', 'POST')).token;
+  sessionStorage.setItem('token', token);
+  say('令牌已更换');
+}));
+$('download-log').addEventListener('click', () => run(async () => {
+  const response = await fetch('/api/v1/logs', { headers: { Authorization: 'Bearer ' + token } });
+  if (!response.ok) throw new Error('日志读取失败 ' + response.status);
+  download('mediaflow-log.txt', 'text/plain', await response.text());
+}));
 
 function onAdd(form, list, build) {
   $(form).addEventListener('submit', event => {
@@ -361,12 +396,7 @@ $('autostart').addEventListener('change', event => run(async () => {
 }));
 $('export').addEventListener('click', () => {
   const { grants, sources, channels } = config;
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify({ grants, sources, channels }, null, 2)],
-    { type: 'application/json' }));
-  link.download = 'mediaflow-config.json';
-  link.click();
-  URL.revokeObjectURL(link.href);
+  download('mediaflow-config.json', 'application/json', JSON.stringify({ grants, sources, channels }, null, 2));
 });
 $('import').addEventListener('click', () => $('import-file').click());
 $('import-file').addEventListener('change', event => run(async () => {
