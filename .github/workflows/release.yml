@@ -24,7 +24,7 @@ jobs:
         shell: bash
         run: echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - name: Build the jar
-        run: mvn -B -ntp package -DskipTests -D"jacoco.skip=true" -D"revision=${{ steps.version.outputs.value }}"
+        run: mvn -B -ntp package -DskipTests -D"jacoco.skip=true" -D"pmd.skip=true" -D"cpd.skip=true" -D"revision=${{ steps.version.outputs.value }}"
       - name: Build the application package
         run: python ci/package.py server/target/mediaflow.jar ${{ steps.version.outputs.value }} out
       - name: Run the unpacked package without Java or FFmpeg

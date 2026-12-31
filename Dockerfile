@@ -5,7 +5,7 @@ ARG VERSION=0.1.0-SNAPSHOT
 COPY pom.xml .
 COPY core core
 COPY server server
-RUN mvn -B -q package -DskipTests -Djacoco.skip=true -Drevision=${VERSION}
+RUN mvn -B -q package -DskipTests -Djacoco.skip=true -Dpmd.skip=true -Dcpd.skip=true -Drevision=${VERSION}
 
 FROM eclipse-temurin:25-jre
 RUN apt-get update \
