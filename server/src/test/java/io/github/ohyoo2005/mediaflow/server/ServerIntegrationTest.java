@@ -216,6 +216,56 @@ class ServerIntegrationTest {
         assertEquals(200, send("GET", "/api/v1/sources/status", ADMIN).statusCode());
     }
 
+    private HttpResponse<String> post(String path, String json) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + ADMIN)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void m9_thePlayerOnlyEverTalksToThisServer() throws Exception {
+        send("POST", "/api/v1/refresh", ADMIN);
+        String token = "?token=" + PLAYLIST;
+        String list = "";
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!list.contains("/play/") && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            list = send("GET", "/player/playlist.m3u" + token, null).body();
+        }
+        assertEquals(401, send("GET", "/player/playlist.m3u", null).statusCode());
+        assertTrue(!list.contains("http://127.0.0.1"), list);
+        String play = list.lines().filter(l -> l.startsWith("/play/")).findFirst().orElseThrow();
+        // a plain transport stream is repackaged: the browser is sent to the restream
+        var answer = send("GET", play, null);
+        assertEquals(302, answer.statusCode());
+        assertTrue(answer.headers().firstValue("Location").orElse("").startsWith("/hls/"));
+        assertEquals(200_000, send("GET", play.replace("/play/", "/relay/").replace("/index.m3u8", ""), null)
+                .body().length());
+        assertEquals(404, send("GET", "/play/0000/index.m3u8", null).statusCode());
+        assertEquals(404, send("GET", "/play/r/0000", null).statusCode());
+        var page = send("GET", "/player/index.html", null);
+        assertEquals(200, page.statusCode());
+        assertTrue(page.headers().firstValue("Content-Security-Policy").orElse("").contains("connect-src 'self'"));
+        // the icon is an image on this server: without img-src the management page may not show it
+        assertTrue(send("GET", "/admin/index.html", null).headers().firstValue("Content-Security-Policy")
+                .orElse("").contains("img-src 'self'"));
+    }
+
+    @Test
+    void m9_listsArePreviewedWithoutChangingAnything() throws Exception {
+        assertEquals(401, send("POST", "/api/v1/import/preview", null).statusCode());
+        var preview = post("/api/v1/import/preview", "{\"content\":\"One,https://live.example.org/1\",\"lan\":false}");
+        assertEquals(200, preview.statusCode(), preview.body());
+        assertTrue(preview.body().contains("\"import:") && preview.body().contains("live.example.org"), preview.body());
+        assertEquals(400, post("/api/v1/import/preview", "{\"content\":\"nothing here\",\"lan\":false}").statusCode());
+        assertEquals(400, post("/api/v1/import/preview",
+                "{\"url\":\"http://127.0.0.1:1/x\",\"lan\":false}").statusCode());
+        assertTrue(send("GET", "/api/v1/system", ADMIN).body().contains("\"needsSetup\":false"));
+        var autostart = put("/api/v1/system/autostart", "{\"enabled\":true}");
+        assertEquals(409, autostart.statusCode());
+    }
+
     @Test
     void openApiDocumentListsEveryManagementPath(
             @org.springframework.beans.factory.annotation.Autowired

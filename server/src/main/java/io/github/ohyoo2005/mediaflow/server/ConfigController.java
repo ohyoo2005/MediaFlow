@@ -44,11 +44,13 @@ public class ConfigController {
     private final ConfigService config;
     private final AuditLog audit;
     private final MediaFlowProperties properties;
+    private final AdminToken token;
 
-    ConfigController(ConfigService config, AuditLog audit, MediaFlowProperties properties) {
+    ConfigController(ConfigService config, AuditLog audit, MediaFlowProperties properties, AdminToken token) {
         this.config = config;
         this.audit = audit;
         this.properties = properties;
+        this.token = token;
     }
 
     @GetMapping("/api/v1/config")
@@ -83,7 +85,7 @@ public class ConfigController {
     }
 
     private void requireToken() {
-        if (properties.adminToken().isEmpty()) {
+        if (token.value().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "set mediaflow.admin-token to manage settings");
         }
     }

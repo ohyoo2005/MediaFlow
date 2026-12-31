@@ -1,7 +1,6 @@
 package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.AuthThrottle;
-import io.github.ohyoo2005.mediaflow.core.Desktop;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,20 +20,23 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class AccessFilter extends OncePerRequestFilter {
 
+    private static final String PLAYER_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
+            + "connect-src 'self'; img-src 'self' data: https:; media-src 'self' blob:; worker-src 'self' blob:; "
+            + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    private static final int UPLOAD_LIMIT = 6 * 1024 * 1024;
+
     private final String adminToken;
     private final String playlistToken;
 
     private static final int BODY_LIMIT = 1024 * 1024;
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
-            + "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            + "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
     private final AuthThrottle throttle;
 
-    AccessFilter(MediaFlowProperties properties, Clock clock) {
+    AccessFilter(MediaFlowProperties properties, AdminToken token, Clock clock) {
         this.throttle = new AuthThrottle(clock);
-        // a double-click start stores a generated token; a configured one wins
-        this.adminToken = properties.adminToken().isEmpty()
-                ? Desktop.readToken(properties.dataDirectory()).orElse("") : properties.adminToken();
+        this.adminToken = token.value();
         this.playlistToken = properties.playlistToken();
     }
 
@@ -45,8 +47,9 @@ public class AccessFilter extends OncePerRequestFilter {
         String path = request.getServletPath() + (request.getPathInfo() == null ? "" : request.getPathInfo());
         // only ever over TLS (also behind a proxy that says so); 30 days keeps a mistake recoverable
         if (request.isSecure()) response.setHeader("Strict-Transport-Security", "max-age=2592000");
-        if (path.equals("/admin") || path.startsWith("/admin/") || path.equals("/openapi.yaml")) {
-            response.setHeader("Content-Security-Policy", CSP);
+        boolean player = path.equals("/player") || path.startsWith("/player/");
+        if (player || path.equals("/admin") || path.startsWith("/admin/") || path.equals("/openapi.yaml")) {
+            response.setHeader("Content-Security-Policy", player ? PLAYER_CSP : CSP);
             response.setHeader("X-Content-Type-Options", "nosniff");
             response.setHeader("Referrer-Policy", "no-referrer");
         }
@@ -56,10 +59,11 @@ public class AccessFilter extends OncePerRequestFilter {
                 response.sendError(refusal);
                 return;
             }
-            if (request.getMethod().equals("PUT")) {
+            boolean upload = request.getMethod().equals("POST") && path.startsWith("/api/v1/import/");
+            if (request.getMethod().equals("PUT") || upload) {
                 // an undeclared length could be of any size
                 long length = request.getContentLengthLong();
-                if (length < 0 || length > BODY_LIMIT) {
+                if (length < 0 || length > (upload ? UPLOAD_LIMIT : BODY_LIMIT)) {
                     response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
                     return;
                 }
@@ -92,7 +96,8 @@ public class AccessFilter extends OncePerRequestFilter {
     }
 
     private static boolean isPlaylist(String path) {
-        return path.startsWith("/playlist.") || path.startsWith("/epg.") || path.startsWith("/logos/");
+        return path.startsWith("/playlist.") || path.startsWith("/epg.") || path.startsWith("/logos/")
+                || path.startsWith("/player/playlist.");
     }
 
     private static boolean matches(String actual, String expected) {

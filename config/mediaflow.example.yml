@@ -46,5 +46,9 @@ mediaflow:
   # logo-directory: config/logos        # <channel name>.png|jpg|webp
   # logo-url-template: http://192.168.1.10/logos/{name}.png
   # epg-time-shift: PT0S                # e.g. PT1H or -PT30M
+  # relax-speed: false         # keep the best streams of a channel when none is fast enough
+  # show-update-time: false    # add a first entry that shows when the list was built
+  # source-guides: true        # use the programme guide a subscription declares (still authorized)
+  # generate-admin-token: false  # make and keep a token when none is set (the Docker image turns this on)
   blocked-keywords: []
   epg-sources: []

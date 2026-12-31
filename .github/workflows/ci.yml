@@ -21,7 +21,9 @@ jobs:
           cache: maven
       - name: Install FFmpeg for the media inspection test
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Build, test and check coverage
+      - name: Lint the web pages
+        run: sh build/lint-web.sh
+      - name: Build, test, check coverage, dead and duplicated code
         run: mvn -B -ntp verify
       - uses: actions/upload-artifact@v7
         with:
@@ -70,6 +72,42 @@ jobs:
         shell: bash
         run: python ci/smoke_jar.py dist/mediaflow.jar ${{ runner.os == 'Linux' && '--ui --acme' || '' }}
 
+  package:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v8
+        with:
+          name: jar
+          path: dist
+      - name: Build the application package
+        run: python ci/package.py dist/mediaflow.jar 0.0.0-ci out
+      - name: Run the unpacked package without Java or FFmpeg
+        shell: bash
+        run: |
+          mkdir unpacked
+          case "$RUNNER_OS" in
+            Linux) tar -xzf out/*.tar.gz -C unpacked; app=unpacked/MediaFlow/bin/MediaFlow ;;
+            macOS) ditto -x -k out/*.zip unpacked; app=unpacked/MediaFlow.app/Contents/MacOS/MediaFlow ;;
+            *) 7z x -ounpacked out/*.zip > /dev/null; app=unpacked/MediaFlow/MediaFlow.exe ;;
+          esac
+          python ci/smoke_jar.py "$app" --app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ runner.os }}
+          path: out
+          retention-days: 7
+
   image:
     needs: verify
     runs-on: ubuntu-latest
@@ -88,17 +126,32 @@ jobs:
           curl -fsS http://127.0.0.1:8080/actuator/health | grep UP
           sleep 8   # let the startup refresh run
           # F12: run history must work with a read-only root and a noexec /tmp
-          docker exec mf curl -fsS http://127.0.0.1:8080/api/v1/status | grep '"historyAvailable":true'
-          docker exec mf curl -fsS http://127.0.0.1:8080/api/v1/runs | grep '"startup"'
+          auth="Authorization: Bearer $(docker exec mf cat /app/data/admin-token)"
+          docker exec mf curl -fsS -H "$auth" http://127.0.0.1:8080/api/v1/status | grep '"historyAvailable":true'
+          docker exec mf curl -fsS -H "$auth" http://127.0.0.1:8080/api/v1/runs | grep '"startup"'
           # default deny: an unconfigured server publishes nothing
           test "$(curl -fsS http://127.0.0.1:8080/playlist.m3u)" = "#EXTM3U"
+      - name: One command deployment
+        run: |
+          docker rm -f mf
+          docker tag mediaflow:ci ghcr.io/ohyoo2005/mediaflow:latest
+          docker compose up -d --no-build --wait --wait-timeout 90
+          token=$(docker compose exec -T mediaflow cat /app/data/admin-token)
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/config | grep '"revision":0'
+          curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/config | grep 401
+          docker compose restart
+          docker compose up -d --no-build --wait --wait-timeout 90
+          test "$(docker compose exec -T mediaflow cat /app/data/admin-token)" = "$token"
+          docker compose down -v
+
       - name: HTTPS through the Caddy override
         env:
           MEDIAFLOW_DOMAIN: localhost  # Caddy uses its internal CA here instead of Let's Encrypt
         run: |
-          docker rm -f mf
-          docker tag mediaflow:ci ghcr.io/ohyoo2005/mediaflow:latest
-          docker compose -f compose.yml -f compose.tls.yml up -d --no-build
+          # the runner has its own process on 127.0.0.2:443, so publish on 127.0.0.1 only
+          printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > "$RUNNER_TEMP/ports.yml"
+          export COMPOSE_FILE="compose.yml:compose.tls.yml:$RUNNER_TEMP/ports.yml"
+          docker compose up -d --no-build
           for i in $(seq 1 45); do
             curl -fsSk https://localhost/actuator/health && break
             sleep 2
@@ -110,6 +163,8 @@ jobs:
           ! curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health
       - name: Show logs
         if: failure()
+        env:
+          MEDIAFLOW_DOMAIN: localhost
         run: |
           docker logs mf || true
           docker compose -f compose.yml -f compose.tls.yml logs

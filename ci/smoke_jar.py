@@ -1,5 +1,8 @@
-"""End-to-end check of `java -jar`: python ci/smoke_jar.py path/to/mediaflow.jar [--ui]"""
-import http.server, json, os, pathlib, shutil, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+"""End-to-end check of `java -jar`: python ci/smoke_jar.py path/to/mediaflow.jar [--ui] [--acme]
+
+python ci/smoke_jar.py path/to/MediaFlow --app checks an application package instead, with nothing on the PATH.
+"""
+import http.server, json, os, pathlib, shutil, signal, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 jar = str(pathlib.Path(sys.argv[1]).resolve())
 APP = "http://127.0.0.1:18080"
@@ -21,7 +24,11 @@ class Origin(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def call(path, method="GET", token=TOKEN, body=None):
+CURRENT = object()  # whatever TOKEN is now: the desktop run uses the one the application made
+
+
+def call(path, method="GET", token=CURRENT, body=None):
+    token = TOKEN if token is CURRENT else token
     request = urllib.request.Request(APP + path, method=method,
                                      data=None if body is None else json.dumps(body).encode())
     if token:
@@ -79,9 +86,84 @@ def start(work, name, *args, env=None):
     return process, log
 
 
+def desktop_first_run():
+    """What a double click does: own data directory, generated token, set-up, start at sign-in."""
+    global APP, TOKEN
+    home = pathlib.Path(tempfile.mkdtemp(dir=work))
+    data = {"win32": home / "MediaFlow", "darwin": home / "Library/Application Support/MediaFlow"}.get(
+        sys.platform, home / "mediaflow") / "data"
+    env = {**os.environ, "XDG_DATA_HOME": str(home), "LOCALAPPDATA": str(home), "APPDATA": str(home / "roaming")}
+    if "--app" in sys.argv:
+        # the package must bring its own Java and FFmpeg
+        nothing = home / "empty-path"
+        nothing.mkdir()
+        env.pop("JAVA_HOME", None)
+        env["PATH"] = str(nothing)
+        env["JAVA_TOOL_OPTIONS"] = f"-Djava.awt.headless=true -Duser.home={home}"
+        command = [jar, "--server.port=18083"]
+    else:
+        command = ["java", "-Dmediaflow.desktop=true", "-Djava.awt.headless=true", f"-Duser.home={home}",
+                   "-jar", jar, "--server.port=18083"]
+    before = APP, TOKEN
+    APP = "http://127.0.0.1:18083"
+
+    def launch(name):
+        log = work / name
+        with log.open("wb") as out:
+            process = subprocess.Popen(command, cwd=home, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                       start_new_session=True)
+        running.append(process)
+        wait_for(lambda: '"UP"' in call("/actuator/health", token=None), log, "desktop start")
+        return process, log
+
+    app, log = launch("desktop.log")
+    TOKEN = (data / "admin-token").read_text().strip()
+    system = json.loads(call("/api/v1/system"))
+    assert system["needsSetup"] is True and system["autostart"] is False, system
+    if "--app" in sys.argv:
+        assert json.loads(call("/api/v1/status"))["mediaInspection"] is True, "the bundled FFmpeg is not used"
+    listing = f"http://127.0.0.1:{origin.server_address[1]}/list"
+    if "--ui" in sys.argv:
+        import ui_test
+        ui_test.first_run(APP, TOKEN, listing)
+    else:
+        found = json.loads(call("/api/v1/import/preview", "POST", body={"url": listing, "lan": True}))
+        change(grants=[{"id": "setup-1", "host": "127.0.0.1", "basis": "smoke test", "lan": True}],
+               sources=[{"id": "list-1", "location": found["location"]}],
+               channels=[{"group": c["group"], "name": c["name"], "aliases": []} for c in found["preview"]["channels"]])
+        call("/api/v1/system/autostart", "PUT", body={"enabled": True})
+        call("/api/v1/refresh", "POST")
+    wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after set-up")
+    assert json.loads(call("/api/v1/system"))["autostart"] is True
+    stop(app)
+
+    # everything survives a restart, and the set-up is not asked for again
+    app, log = launch("desktop-again.log")
+    assert (data / "admin-token").read_text().strip() == TOKEN
+    assert json.loads(call("/api/v1/system"))["needsSetup"] is False
+    wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after a restart")
+    assert json.loads(call("/api/v1/system/autostart", "PUT", body={"enabled": False})) == {"enabled": False}
+    stop(app)
+    APP, TOKEN = before
+
+
 def stop(process):
-    process.terminate()
+    if "--app" not in sys.argv:
+        process.terminate()
+    elif sys.platform == "win32":  # a package launcher starts the runtime as a child: stop the whole tree
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False, capture_output=True)
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
     process.wait(30)
+    if "--app" in sys.argv:
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                call("/actuator/health", token=None)
+                time.sleep(1)
+            except OSError:
+                return
+        sys.exit("the application did not stop")
 
 
 origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
@@ -89,6 +171,11 @@ threading.Thread(target=origin.serve_forever, daemon=True).start()
 work = pathlib.Path(tempfile.mkdtemp())
 running = []
 try:
+    desktop_first_run()
+    if "--app" in sys.argv:
+        print("application package smoke test passed")
+        sys.exit(0)
+
     # J2: nothing but the jar
     app, log = start(work, "empty.log", "--server.port=18080")
     running.append(app)

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<!--
+  MediaFlow built-in player, adapted from IPTV Studio Pro
+  Copyright (c) 2026 Lojewski Studio (Mihai Lucian Lojewski), SPDX-License-Identifier: MIT
+  https://github.com/LojewskiStudio/iptv-studio-pro  -  see LICENSE-iptv-studio-pro.txt
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#050607">
+<title>MediaFlow 播放器</title>
+<link rel="icon" type="image/svg+xml" href="/player/icon.svg">
+<link rel="stylesheet" href="/player/app.css">
+</head>
+<body>
+<div class="left">
+  <div class="player">
+    <!-- Current station information sits above the video. -->
+    <div class="row info">
+      <div class="station-head">
+        <img class="nowlogo" id="now-logo" alt="" hidden>
+        <div class="now-text">
+          <div class="now-name" id="now-name">请选择频道</div>
+          <div class="now-meta" id="now-meta"></div>
+          <div class="details" id="details"></div>
+        </div>
+      </div>
+      <div class="info-side">
+        <span class="status" id="status"></span>
+        <span class="epg-line" id="epg-line" aria-live="polite" hidden></span>
+        <span class="record-timecode" id="record-timecode">REC: 00:00:00:00</span>
+      </div>
+    </div>
+
+    <div class="video-box" id="video-box">
+      <video id="video" playsinline></video>
+      <div class="player-notice" id="note" role="status" aria-live="polite" hidden></div>
+      <div class="overlay" id="overlay">
+        <div class="ov-name" id="ov-name"></div>
+        <div class="ov-status" id="ov-status"></div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <!-- Row 1: all buttons -->
+      <div class="row controls">
+        <div class="group">
+          <button class="btn" id="btn-prev" title="列表中的上一个频道 (P)">▲ 上一个</button>
+          <button class="btn" id="btn-next" title="列表中的下一个频道 (N)">▼ 下一个</button>
+        </div>
+        <div class="group">
+          <button class="btn" id="btn-back" title="回到之前播放的频道 ( , )" disabled>↶ 后退</button>
+          <button class="btn" id="btn-fwd" title="前进 ( . )" disabled>前进 ↷</button>
+        </div>
+        <select id="sel-stream" title="线路" hidden></select>
+        <select id="sel-quality" title="清晰度" hidden></select>
+        <select id="sel-audio" title="音轨" hidden></select>
+        <select id="sel-subs" title="字幕" hidden></select>
+        <span class="control-spacer"></span>
+        <button class="btn record" id="btn-record" title="录制当前节目">● 录制</button>
+        <button class="btn" id="btn-stats" title="播放信息 (I)">信息</button>
+        <button class="btn" id="btn-fav" title="收藏 (S)">☆ 收藏</button>
+        <button class="btn" id="btn-settings" title="设置">⚙</button>
+        <button class="btn" id="btn-sidebar" type="button" aria-controls="channel-panel" aria-expanded="true">隐藏列表</button>
+      </div>
+
+      <pre class="stats" id="stats" hidden></pre>
+    </div>
+  </div>
+</div>
+
+<div class="right" id="channel-panel">
+  <div class="right-header">
+    <div class="brand"><img src="/player/icon.svg" alt="" width="28" height="28"><span>MediaFlow</span><a href="/admin/">管理页面</a></div>
+    <div class="tabs" id="tabs">
+      <button class="tab" data-view="fav">★ 收藏<span id="fav-count"></span></button>
+      <button class="tab" data-view="recent">最近</button>
+      <button class="tab" data-view="category">分类</button>
+      <button class="tab" data-view="all">全部</button>
+    </div>
+    <input type="text" id="search" placeholder="搜索频道或分类…  ( / )" autocomplete="off">
+    <div class="count" id="count"></div>
+  </div>
+  <ul id="channel-list"></ul>
+</div>
+
+<dialog id="settings">
+  <div class="dlg">
+    <div class="dlg-head">
+      <h2>⚙ 设置</h2>
+      <button class="btn" id="dlg-close">✕</button>
+    </div>
+
+    <h3>频道列表</h3>
+    <div class="add"><button class="btn" id="pl-refresh">⟳ 刷新频道</button></div>
+    <p class="hint" id="pl-msg" role="status"></p>
+
+    <h3>选项</h3>
+    <label class="opt" for="opt-theme">配色：
+      <select id="opt-theme">
+        <option value="midnight">Midnight · cool blue</option>
+        <option value="aurora">Aurora · deep green</option>
+        <option value="stendhal">Stendhal · rouge & noir</option>
+        <option value="phosphor">Phosphor · vectorscope look</option>
+        <option value="nordic">Nordic · cold feeling</option>
+        <option value="cinema-gold">Cinema Gold · noir & ambre</option>
+        <option value="paper">Paper · warm light</option>
+      </select>
+    </label>
+    <label class="opt">同名频道：
+      <select id="opt-merge">
+        <option value="off">分开显示</option>
+        <option value="id">合并为一个频道（多条备用线路）</option>
+      </select>
+    </label>
+    <label class="opt"><input type="checkbox" id="opt-hideDead"> 隐藏打不开的频道（7 天后重试）</label>
+    <label class="opt"><input type="checkbox" id="opt-autoSkip"> 播放失败时自动换下一个</label>
+    <label class="opt"><input type="checkbox" id="opt-autoResume"> 打开时继续播放上次的频道</label>
+    <label class="opt"><input type="checkbox" id="opt-epg"> 显示节目单</label>
+    <label class="opt"><input type="checkbox" id="opt-dvr"> 启用录制</label>
+    <p class="opt-hint">部分设备或线路无法录制；录制期间请不要关闭本页面。</p>
+    <label class="opt" for="opt-history-max">播放历史上限：
+      <input type="number" id="opt-history-max" min="1" max="1000" step="1" inputmode="numeric">
+      <span>个频道</span>
+    </label>
+    <label class="opt">文字大小：
+      <select id="opt-font">
+        <option value="s">小</option>
+        <option value="m">中</option>
+        <option value="l">大（电视 / 平板）</option>
+      </select>
+    </label>
+
+    <h3>数据</h3>
+    <div class="add">
+      <button class="btn" id="btn-export">导出收藏 (.m3u)</button>
+      <button class="btn" id="btn-reset-dead">重置失败记录 (<span id="dead-count">0</span>)</button>
+      <button class="btn" id="btn-clear-recent">清空最近播放</button>
+    </div>
+    <h3>快捷键</h3>
+    <div class="kbd">
+      <span><kbd>↑</kbd> <kbd>↓</kbd></span><span>在列表中移动光标（不播放）</span>
+      <span><kbd>→</kbd> <kbd>←</kbd></span><span>展开 / 收起分类</span>
+      <span><kbd>Enter</kbd></span><span>播放频道 / 展开或收起分类</span>
+      <span><kbd>Home</kbd> <kbd>End</kbd></span><span>第一项 / 最后一项</span>
+      <span><kbd>N</kbd> <kbd>P</kbd></span><span>下一个 / 上一个频道</span>
+      <span><kbd>,</kbd> <kbd>.</kbd></span><span>历史后退 / 前进</span>
+      <span><kbd>S</kbd></span><span>收藏光标处（或正在播放）的频道</span>
+      <span><kbd>M</kbd></span><span>静音</span>
+      <span><kbd>I</kbd></span><span>播放信息</span>
+      <span><kbd>F</kbd></span><span>全屏</span>
+      <span><kbd>/</kbd></span><span>搜索（↓ 进入结果，Esc 清除）</span>
+    </div>
+
+    <h3>关于</h3>
+    <div class="about-card">
+      <div class="about-name">IPTV Studio Pro</div>
+      <div class="about-version">ver.01</div>
+      <div class="about-author">Mihai Lucian Lojewski</div>
+      <div class="about-studio">Lojewski Studio · 2026</div>
+      <p class="about-license">播放器基于开源项目 IPTV Studio Pro（MIT 许可）</p>
+    </div>
+  </div>
+</dialog>
+
+<script src="/player/hls.min.js"></script>
+<script src="/player/app.js"></script>
+</body>
+</html>

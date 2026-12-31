@@ -2,7 +2,6 @@ package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.ChannelCatalog;
 import io.github.ohyoo2005.mediaflow.core.ConfigService;
-import io.github.ohyoo2005.mediaflow.core.Ids;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.Playlists;
@@ -12,13 +11,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -37,10 +37,9 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 @RestController
 public class IptvController {
 
-    private static final Pattern SEGMENT = Pattern.compile("index(\\d{1,12})\\.ts");
-
     private final IptvEngine engine;
     private final Restreamer restreamer;
+    private final StreamKeys keys;
     private final Jobs jobs;
 
     private final MediaFlowProperties properties;
@@ -57,7 +56,8 @@ public class IptvController {
 
     IptvController(IptvEngine engine, Restreamer restreamer, Jobs jobs, MediaFlowProperties properties,
                    RunStore store, LogoLibrary logos, ChannelCatalog catalog,
-                   ConfigService config, CertificateMonitor certificate) {
+                   ConfigService config, CertificateMonitor certificate, StreamKeys keys) {
+        this.keys = keys;
         this.certificate = certificate;
         this.config = config;
         this.logos = logos;
@@ -69,11 +69,16 @@ public class IptvController {
         this.jobs = jobs;
     }
 
+    /** True until a source exists: the first start then opens the set-up page instead of the player. */
+    boolean empty() {
+        return properties.sources().isEmpty() && config.current().sources().isEmpty();
+    }
+
     @GetMapping(value = "/playlist.m3u", produces = "audio/x-mpegurl;charset=UTF-8")
     ResponseEntity<String> m3u(@RequestParam(required = false) String ip) {
         var streams = streams(ip);
         if (streams == null) return ResponseEntity.badRequest().build();
-        String guide = jobs.epg() == null ? null : base() + "/epg.xml" + tokenQuery();
+        String guide = jobs.epg() == null ? null : base() + "/epg.xml" + keys.tokenQuery();
         return ResponseEntity.ok(Playlists.m3u(streams, guide, playUrl(), logoUrl()));
     }
 
@@ -86,13 +91,21 @@ public class IptvController {
 
     /** @return null for an unknown address family */
     private List<IptvEngine.Stream> streams(String ip) {
-        if (ip == null) return engine.streams();
+        if (ip == null) return stamped(engine.streams());
         if (ip.equals("4")) return engine.streams(4);
         return ip.equals("6") ? engine.streams(6) : null;
     }
 
-    private String tokenQuery() {
-        return properties.playlistToken().isEmpty() ? "" : "?token=" + properties.playlistToken();
+    /** On request, the first entry shows when the list was made; it plays the first channel. */
+    private List<IptvEngine.Stream> stamped(List<IptvEngine.Stream> streams) {
+        var report = engine.lastReport();
+        if (!properties.showUpdateTime() || report == null || streams.isEmpty()) return streams;
+        String time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .withZone(ZoneId.systemDefault()).format(report.finishedAt());
+        var all = new ArrayList<IptvEngine.Stream>();
+        all.add(new IptvEngine.Stream("update-time", "更新时间", time, streams.getFirst().url()));
+        all.addAll(streams);
+        return all;
     }
 
     /** Own directory first, then the configured template, then what an authorized source announced. */
@@ -100,7 +113,7 @@ public class IptvController {
         String base = base();
         var cache = new HashMap<String, String>();
         return stream -> cache.computeIfAbsent(stream.channelId(), id -> {
-            if (logos.find(stream.name()).isPresent()) return base + "/logos/" + id + tokenQuery();
+            if (logos.find(stream.name()).isPresent()) return base + "/logos/" + id + keys.tokenQuery();
             if (!properties.logoUrlTemplate().isEmpty()) {
                 return properties.logoUrlTemplate().replace("{name}",
                         URLEncoder.encode(stream.name(), StandardCharsets.UTF_8).replace("+", "%20"));
@@ -162,7 +175,7 @@ public class IptvController {
     @GetMapping("/api/v1/restreams")
     List<Restream> restreams() {
         var names = new HashMap<String, String>();
-        engine.streams().forEach(s -> names.put(key(s), s.name()));
+        engine.streams().forEach(s -> names.put(keys.of(s), s.name()));
         return restreamer.status().stream().map(r -> new Restream(names.getOrDefault(r.key(), r.key()),
                 r.running(), r.failures(), r.lastError())).toList();
     }
@@ -202,32 +215,6 @@ public class IptvController {
         return ResponseEntity.of(store.find(id));
     }
 
-    /** RTSP and RTMP channels only; the key selects a published stream, never an arbitrary URL. */
-    @GetMapping("/hls/{key}/{file}")
-    ResponseEntity<Resource> hls(@PathVariable String key, @PathVariable String file)
-            throws IOException, InterruptedException {
-        var stream = engine.streams().stream().filter(s -> key(s).equals(key)).findFirst();
-        var segment = SEGMENT.matcher(file);
-        boolean playlist = file.equals("index.m3u8");
-        if (stream.isEmpty() || !(playlist || segment.matches())) {
-            return ResponseEntity.notFound().build();
-        }
-        // nothing from the request reaches the file system: both names are rebuilt on the server
-        var directory = restreamer.open(key(stream.get()), stream.get().url());
-        if (directory == null) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        var path = directory.resolve(playlist ? "index.m3u8" : "index" + Long.parseLong(segment.group(1)) + ".ts");
-        for (int i = 0; i < 100 && !Files.exists(path); i++) Thread.sleep(100);
-        if (!Files.exists(path)) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        String type = !playlist ? "video/mp2t" : "application/vnd.apple.mpegurl";
-        return ResponseEntity.ok().header("Content-Type", type).header("Cache-Control", "no-cache")
-                .body(new FileSystemResource(path));
-    }
-
-    /** Unguessable when a playlist token is set, so segment requests need no query string. */
-    private String key(IptvEngine.Stream stream) {
-        return Ids.of(properties.playlistToken() + "\n" + stream.url());
-    }
-
     private String base() {
         String configured = properties.publicUrl();
         if (!configured.isBlank()) return configured.replaceAll("/+$", "");
@@ -236,6 +223,6 @@ public class IptvController {
 
     private Function<IptvEngine.Stream, String> playUrl() {
         String base = base();
-        return s -> Restreamer.handles(s.url()) ? base + "/hls/" + key(s) + "/index.m3u8" : s.url();
+        return s -> Restreamer.handles(s.url()) ? base + "/hls/" + keys.of(s) + "/index.m3u8" : s.url();
     }
 }

@@ -37,8 +37,9 @@ public record ManagedConfig(long revision, List<AuthorizationPolicy.Grant> grant
         }
         for (var source : sources) {
             require(source.id() != null && ID.matcher(source.id()).matches(), "sources.id");
-            // only web addresses: a local path here would let the API read files on the server
-            require(source.location() != null && WEB.matcher(source.location()).matches(), "sources.location");
+            // web addresses and uploads only: a local path here would let the API read files on the server
+            require(source.location() != null && (WEB.matcher(source.location()).matches()
+                    || Importer.validStored(source.location())), "sources.location");
             require(source.userAgent() == null || source.userAgent().matches("[ -~]{0,200}"), "sources.userAgent");
         }
         for (var channel : channels) {
