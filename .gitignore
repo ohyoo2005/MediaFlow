@@ -6,3 +6,4 @@ config/*
 .idea/
 *.iml
 .vscode/
+__pycache__/
