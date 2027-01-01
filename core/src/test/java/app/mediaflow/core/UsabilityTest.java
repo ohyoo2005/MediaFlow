@@ -204,14 +204,15 @@ class UsabilityTest {
     @Timeout(60)
     void oneCheckAtATimeAndStoppingKeepsWhatWasFound() throws Exception {
         try (var origin = new TestOrigin(); var check = check(List.of(NONE))) {
-            var list = new StringBuilder("Quick," + origin.url("/a.ts") + "\n");
+            // its own host name: a host's lines are tried two at a time, in no promised order
+            var list = new StringBuilder("Quick," + origin.url("/a.ts").replace("127.0.0.1", "localhost") + "\n");
             for (int i = 0; i < 40; i++) {
                 origin.slow.add("/slow" + i);
                 list.append("Slow").append(i).append(',').append(origin.url("/slow" + i)).append('\n');
             }
-            assertTrue(check.start(list.toString(), Set.of(), HERE, "mine"));
-            assertFalse(check.start(list.toString(), Set.of(), HERE, "mine"));
-            // lines of one host wait for each other, so the quick channel need not be the first to finish
+            var hosts = List.of(HERE.getFirst(), new ListCheck.Allowed("localhost", true));
+            assertTrue(check.start(list.toString(), Set.of(), hosts, "mine"));
+            assertFalse(check.start(list.toString(), Set.of(), hosts, "mine"));
             while (check.progress(0).results().stream().noneMatch(ListCheck.Result::ok)) Thread.sleep(20);
 
             check.cancel();
