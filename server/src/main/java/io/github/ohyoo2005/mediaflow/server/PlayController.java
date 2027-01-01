@@ -110,8 +110,15 @@ class PlayController {
         // nothing from the request reaches the file system: both names are rebuilt on the server
         var directory = live.segments(stream.get(), key.endsWith(LivePlayback.SMOOTH));
         if (directory == null) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        var path = directory.resolve(playlist ? "index.m3u8" : "index" + Long.parseLong(segment.group(1)) + ".ts");
-        for (int i = 0; i < 100 && !Files.exists(path); i++) Thread.sleep(100);
+        var path = directory.resolve("index.m3u8");
+        if (!playlist) {
+            try {
+                path = directory.resolve("index" + Long.parseLong(segment.group(1)) + ".ts");
+            } catch (NumberFormatException e) {
+                return ResponseEntity.notFound().build();
+            }
+        }
+        for (int i = 0; i < 100 && Files.notExists(path); i++) Thread.sleep(100);
         if (!Files.exists(path)) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         return ResponseEntity.ok().header("Content-Type", playlist ? HLS : "video/mp2t")
                 .header("Cache-Control", "no-cache").body(new FileSystemResource(path));

@@ -26,6 +26,7 @@ public final class PlaybackProxy {
     /** @param line the stream whose playlist led here, so that a failure can be held against it */
     private record Target(String url, String line) {}
 
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String PLAYLIST = "application/vnd.apple.mpegurl";
     private static final int LIMIT = 32 * 1024 * 1024;
     private static final Pattern URI_ATTRIBUTE = Pattern.compile("URI=\"([^\"]*)\"");
@@ -46,7 +47,7 @@ public final class PlaybackProxy {
         this.fetcher = fetcher;
         this.prefix = prefix;
         var key = new byte[32];
-        new SecureRandom().nextBytes(key);
+        RANDOM.nextBytes(key);
         this.secret = new SecretKeySpec(key, "HmacSHA256");
         this.targets = new LinkedHashMap<>(16, 0.75f, true) {
             private static final long serialVersionUID = 1L;
@@ -86,7 +87,7 @@ public final class PlaybackProxy {
         }
         if (isPlaylist(result.body())) {
             var media = playlist(result, target.line());
-            if (health.stale(target.url(), media.body())) health.failed(target.line());
+            health.failIfStale(target.url(), target.line(), media.body());
             return Optional.of(media);
         }
         String path = result.finalUri().getPath();

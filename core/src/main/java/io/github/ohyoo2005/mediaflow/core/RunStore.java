@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 
 /** Best-effort run history. No method throws: failures turn into "history unavailable". */
 public final class RunStore {
@@ -85,14 +86,9 @@ public final class RunStore {
     }
 
     private Connection connect() throws SQLException {
-        var connection = DriverManager.getConnection(url);
-        try (var statement = connection.createStatement()) {
-            statement.execute("PRAGMA busy_timeout = 5000");
-        } catch (SQLException e) {
-            connection.close();
-            throw e;
-        }
-        return connection;
+        var settings = new Properties();
+        settings.setProperty("busy_timeout", "5000"); // given up front, so reading executes nothing else
+        return DriverManager.getConnection(url, settings);
     }
 
     public boolean available() {

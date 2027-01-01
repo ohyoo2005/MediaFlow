@@ -152,7 +152,7 @@ jobs:
           printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > "$RUNNER_TEMP/ports.yml"
           export COMPOSE_FILE="compose.yml:compose.tls.yml:compose.cloud.yml:$RUNNER_TEMP/ports.yml"
           # the public-server set-up refuses to start without its two tokens
-          ! docker compose config -q
+          if docker compose config -q; then exit 1; fi
           export MEDIAFLOW_ADMIN_TOKEN=ci-admin-token-000001 MEDIAFLOW_PLAYLIST_TOKEN=ci-playlist-token-01
           docker compose up -d --no-build
           for i in $(seq 1 45); do
@@ -165,7 +165,7 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/playlist.m3u)" = 401
           curl -fsSk "https://localhost/playlist.m3u?token=$MEDIAFLOW_PLAYLIST_TOKEN" | grep '^#EXTM3U'
           # the application itself must not be reachable past the proxy
-          ! curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health
+          if curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health; then exit 1; fi
       - name: Show logs
         if: failure()
         env:

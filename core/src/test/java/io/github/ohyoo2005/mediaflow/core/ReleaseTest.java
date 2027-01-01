@@ -125,7 +125,7 @@ class ReleaseTest {
         audit.record("me", "new", "y");
         Files.writeString(dir.resolve("audit.log"), "2026-01-02T00:00:00Z\tme\tforged\tz\n",
                 java.nio.file.StandardOpenOption.APPEND);
-        assertEquals(List.of("new", "old"), audit.recent(9).stream().map(AuditLog.Record::action).toList());
+        assertEquals(List.of("new", "old"), audit.recent(9).stream().map(AuditLog.Change::action).toList());
     }
 
     @Test

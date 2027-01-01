@@ -47,6 +47,11 @@ public final class LineHealth {
         })).toList();
     }
 
+    /** Counts a standing playlist against its line, as one step. */
+    public synchronized void failIfStale(String playlistUrl, String line, byte[] playlist) {
+        if (stale(playlistUrl, playlist)) failed(line);
+    }
+
     /** True for a live media playlist that has not moved while someone kept asking for it. */
     public synchronized boolean stale(String url, byte[] playlist) {
         String text = new String(playlist, StandardCharsets.UTF_8);
