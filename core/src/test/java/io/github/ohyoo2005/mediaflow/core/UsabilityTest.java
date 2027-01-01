@@ -205,21 +205,22 @@ class UsabilityTest {
     void oneCheckAtATimeAndStoppingKeepsWhatWasFound() throws Exception {
         try (var origin = new TestOrigin(); var check = check(List.of(NONE))) {
             var list = new StringBuilder("Quick," + origin.url("/a.ts") + "\n");
-            for (int i = 0; i < 8; i++) {
+            for (int i = 0; i < 40; i++) {
                 origin.slow.add("/slow" + i);
                 list.append("Slow").append(i).append(',').append(origin.url("/slow" + i)).append('\n');
             }
             assertTrue(check.start(list.toString(), Set.of(), HERE, "mine"));
             assertFalse(check.start(list.toString(), Set.of(), HERE, "mine"));
-            while (check.progress(0).done() < 1) Thread.sleep(20);
+            // lines of one host wait for each other, so the quick channel need not be the first to finish
+            while (check.progress(0).results().stream().noneMatch(ListCheck.Result::ok)) Thread.sleep(20);
 
             check.cancel();
 
             var progress = check.progress(0);
             assertFalse(progress.running());
-            assertEquals(9, progress.total());
+            assertEquals(41, progress.total());
             assertTrue(progress.results().stream().anyMatch(ListCheck.Result::ok));
-            assertTrue(progress.done() < 9);
+            assertTrue(progress.done() < 41);
         }
     }
 
