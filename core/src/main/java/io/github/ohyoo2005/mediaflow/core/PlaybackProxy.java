@@ -1,7 +1,6 @@
 package io.github.ohyoo2005.mediaflow.core;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -29,6 +28,7 @@ public final class PlaybackProxy {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String PLAYLIST = "application/vnd.apple.mpegurl";
     private static final int LIMIT = 32 * 1024 * 1024;
+    private static final Duration PROBE_TIME = Duration.ofSeconds(8);
     private static final Pattern URI_ATTRIBUTE = Pattern.compile("URI=\"([^\"]*)\"");
 
     private final SafeFetcher fetcher;
@@ -61,10 +61,9 @@ public final class PlaybackProxy {
 
     /** @return empty if the address is not an HLS playlist */
     public Optional<Media> open(String url) throws IOException, InterruptedException {
-        // the start is enough to tell, and a live transport stream would never end
-        try (InputStream in = fetcher.open(url)) {
-            if (!isPlaylist(in.readNBytes(16))) return Optional.empty();
-        }
+        // the start is enough to tell, and a live transport stream would never end; a source that
+        // sends headers and then nothing runs into the deadline
+        if (!isPlaylist(fetcher.fetch(url, 16, PROBE_TIME).body())) return Optional.empty();
         return Optional.of(playlist(fetcher.fetch(url, LIMIT, Duration.ofSeconds(20)), url));
     }
 
@@ -90,6 +89,7 @@ public final class PlaybackProxy {
             health.failIfStale(target.url(), target.line(), media.body());
             return Optional.of(media);
         }
+        health.succeeded(target.line());
         String path = result.finalUri().getPath();
         String type = path.endsWith(".m4s") || path.endsWith(".mp4") ? "video/mp4"
                 : path.endsWith(".aac") ? "audio/aac" : path.endsWith(".vtt") ? "text/vtt" : "video/mp2t";

@@ -726,7 +726,7 @@ function flashName() {
 let hls = null, run = 0, attempt = 0, cur = null, curStream = null;
 let tried = new Set(), opts = {}, failInfo = { total: 0, geo: 0, last: null };
 let timer = null, playing = false, runPlayed = false, recordPending = false;
-let smoothNow = false, stallTimer = 0, recoveries = 0, netRetries = 0, skipChain = 0, bitrate = 0, ignoreVol = false;
+let smoothNow = false, plainRetried = false, stallTimer = 0, recoveries = 0, netRetries = 0, skipChain = 0, bitrate = 0, ignoreVol = false;
 let mediaRecorder = null, recordStream = null, recordedChunks = [], recordingStartedAt = 0, recordingChannelName = '';
 let recordRaf = 0, recordLastTc = '', recordingUrl = null, recordFinalizing = false;
 const recordFormats = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
@@ -894,7 +894,7 @@ function play(ch, o = {}) {
   run++;
   // A failed channel is only shown while it is the playing one, so the cached list may change
   if (settings.hideDead && ((cur && dead[cur.uid]) || dead[ch.uid])) bumpList();
-  cur = ch; opts = o; smoothNow = settings.smooth;
+  cur = ch; opts = o; smoothNow = settings.smooth; plainRetried = false;
   tried = new Set(); failInfo = { total: 0, geo: 0, last: null };
   runPlayed = false; recordPending = o.record !== false;
   if (!o.auto) skipChain = 0;
@@ -938,7 +938,14 @@ function nextStream(r) {
 function onStall(r, a) {
   if (r !== run || a !== attempt) return;
   if (candidates().some(s => !tried.has(s.url))) return failStream(r, a, 'timeout', '缓冲超过 ' + STALL_TIMEOUT / 1000 + ' 秒');
-  if (smoothNow) return;
+  if (smoothNow) {
+    // the transcode itself stalls: the original once more, then give up with a message
+    if (plainRetried) return failStream(r, a, 'timeout', '长时间缓冲');
+    plainRetried = true;
+    smoothNow = false;
+    return startStream(r, curStream);
+  }
+  if (plainRetried) return failStream(r, a, 'timeout', '长时间缓冲');
   smoothNow = true;
   setNote('网络或设备较慢，已改用流畅模式。');
   startStream(r, curStream);
