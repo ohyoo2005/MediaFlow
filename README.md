@@ -6,7 +6,7 @@ Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址
 ## 快速开始
 
 ### 应用包（推荐，不需要安装任何东西）
-1. 从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载对应系统的包（已含 Java 运行时与 FFmpeg）。
+1. 从 本仓库的 Releases 页面 下载对应系统的包（已含 Java 运行时与 FFmpeg）。
 2. 解压后启动：Windows 运行 `MediaFlow\MediaFlow.exe`；macOS 打开 `MediaFlow.app`（Apple 芯片）；Linux 运行 `MediaFlow/bin/MediaFlow`。
 3. 第一次打开按向导完成：填写直播列表 → 确认你有权播放的主机 → 是否开机自启。之后无需再操作。
 
