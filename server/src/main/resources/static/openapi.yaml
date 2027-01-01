@@ -114,12 +114,14 @@ paths:
         '200': {description: OK}
         '401': {description: missing or wrong token}
         '409': {description: not running as a desktop application}
-  /api/v1/system/token:
+  /api/v1/system/password:
     post:
-      summary: Replace the admin token; the old one stops working at once
+      summary: Replace the initial password or change the current one ({current, password}); the old one stops at once
       responses:
-        '200': {description: the new token}
+        '200': {description: changed}
+        '400': {description: wrong current password or too weak a new one}
         '409': {description: the token is fixed by the configuration file}
+        '503': {description: not saved; the old password is still in force}
   /api/v1/logs:
     get:
       summary: The recent application log, decrypted (desktop installations)
@@ -144,6 +146,21 @@ paths:
         '400': {description: no channels, refused address or too large}
         '401': {description: missing or wrong token}
         '502': {description: the list could not be read}
+  /api/v1/import/check:
+    post:
+      summary: Try a list's channels with the hosts named by the owner ({location, channels, hosts, basis})
+      responses:
+        '202': {description: started}
+        '400': {description: nothing that may be checked}
+        '409': {description: a check is already running}
+    get:
+      summary: Progress and results from position "from" on
+      responses:
+        '200': {description: OK}
+    delete:
+      summary: Stop the check and keep what was found
+      responses:
+        '200': {description: OK}
   /api/v1/refresh:
     post:
       summary: Start a refresh (202, or 409 while one runs)

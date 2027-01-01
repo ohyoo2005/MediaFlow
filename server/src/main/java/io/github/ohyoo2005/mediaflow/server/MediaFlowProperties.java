@@ -23,7 +23,7 @@ import org.springframework.validation.annotation.Validated;
 public record MediaFlowProperties(
         @DefaultValue("data") Path dataDirectory,
         @DefaultValue("5") @Min(1) @Max(50) int streamsPerChannel,
-        @DefaultValue("6") @Min(1) @Max(64) int concurrency,
+        @DefaultValue("16") @Min(1) @Max(64) int concurrency,
         @DefaultValue("2") @Min(1) @Max(16) int perHost,
         @DefaultValue("200") @Min(0) double minKilobytesPerSecond,
         @DefaultValue("8s") Duration probeTimeout,
@@ -31,7 +31,7 @@ public record MediaFlowProperties(
         @DefaultValue("ffprobe") @NotBlank String ffprobe,
         @DefaultValue("2") @Min(0) @Max(16) int maxRestreams,
         @DefaultValue("-") String refreshCron,
-        @DefaultValue("30m") Duration refreshTimeout,
+        @DefaultValue("2h") Duration refreshTimeout,
         @DefaultValue("") String publicUrl,
         @DefaultValue("") String adminToken,
         @DefaultValue("") String playlistToken,

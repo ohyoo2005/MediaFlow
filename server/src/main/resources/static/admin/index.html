@@ -16,36 +16,67 @@
       <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span>
       <h1>MediaFlow</h1>
       <p class="hint">家庭直播源管理</p>
-      <label class="field"><span>管理令牌</span><input id="token" type="password" autocomplete="current-password" required></label>
+      <label class="field"><span>管理密码</span><input id="token" type="password" autocomplete="current-password" required></label>
       <button type="submit" class="primary block">进入</button>
-      <p class="hint">电脑上双击启动的：右键托盘图标，选“复制管理令牌”。服务器部署的：查看数据目录里的 <code>admin-token</code> 文件。</p>
+      <p class="hint">首次使用？右键托盘图标选“打开管理页面”会自动登录；服务器部署请查看数据目录里的 <code>admin-token</code> 文件。忘记密码：右键托盘图标选“重置管理密码”，或删除数据目录里的 <code>admin-password</code> 后重启。</p>
+    </form>
+  </div>
+
+  <div id="password-page" class="centred" hidden>
+    <form id="first-password" class="card-form">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span>
+      <h1>先设置管理密码</h1>
+      <p class="hint">现在用的是自动生成的初始密码，只能用来设置你自己的密码。请记下新密码，以后登录管理页面要用。</p>
+      <label class="field"><span>新密码（至少 8 位，字母、数字或符号）</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+      <label class="field"><span>再输入一次</span><input name="again" type="password" autocomplete="new-password" required></label>
+      <button type="submit" class="primary block">保存并继续</button>
     </form>
   </div>
 
   <div id="wizard" hidden>
     <div class="sheet">
-      <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span><strong>MediaFlow 初次设置</strong></div>
-      <ol id="steps"><li>添加直播源</li><li>确认授权</li><li>完成</li></ol>
+      <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span><strong id="wizard-title">MediaFlow 初次设置</strong></div>
+      <ol id="steps"><li>选择列表</li><li>确认授权</li><li>检测挑选</li><li>完成</li></ol>
 
       <form id="step-1" novalidate>
-        <p class="hint">填写你有权使用的直播列表地址（M3U 或 TXT），或上传列表文件。本软件不内置任何直播源。</p>
+        <p class="hint">填写你有权使用的直播列表地址（M3U 或 TXT），或上传列表文件。</p>
         <label class="field"><span>列表地址</span><input name="url" type="url" placeholder="https://…"></label>
-        <label class="check"><input name="lan" type="checkbox"><span>这个地址是家中的设备</span></label>
         <label class="field"><span>或者选择列表文件</span><input name="file" type="file" accept=".m3u,.m3u8,.txt"></label>
+        <div class="offer">
+          <p><strong>没有自己的列表？</strong>可以从社区公开列表 <a href="https://github.com/Free-TV/IPTV" target="_blank" rel="noopener noreferrer">Free-TV/IPTV</a> 里挑选。它声称只收录各国免费播出的频道；内容由第三方维护，本软件无法核实授权，是否播放由你决定。点击后才会访问 GitHub。</p>
+          <button type="button" id="use-recommended">使用推荐列表</button>
+        </div>
         <footer><button type="button" id="skip" class="link">跳过，稍后手动设置</button><button type="submit" class="primary">读取列表</button></footer>
       </form>
 
       <form id="step-2" novalidate hidden>
         <p id="found" class="hint"></p>
+        <div id="group-choice">
+          <p class="toolbar"><strong>分组</strong><button type="button" id="groups-all" class="link">全选</button><button type="button" id="groups-none" class="link">清空</button></p>
+          <div id="groups" class="chips"></div>
+        </div>
         <p class="hint">只勾选你确实有权播放的主机；未勾选的地址不会被访问。公网地址必须使用 HTTPS。</p>
-        <ul id="hosts"></ul>
-        <p><button type="button" id="allow-all">全部勾选</button></p>
-        <label class="field"><span>授权依据（必填，例如：我订阅的运营商服务、自家摄像头）</span><input name="basis" maxlength="500" required></label>
-        <label id="autostart-choice" class="check"><input name="autostart" type="checkbox" checked><span>开机后自动在后台运行</span></label>
-        <footer><button type="button" id="back">上一步</button><button type="submit" class="primary">完成设置</button></footer>
+        <p class="toolbar"><span id="host-count" class="hint"></span><button type="button" id="allow-all">全部勾选</button></p>
+        <ul id="hosts" class="rows"></ul>
+        <label class="field"><span>授权依据（必填，例如：我订阅的运营商服务、自家摄像头、免费公开频道）</span><input id="basis" maxlength="500" required></label>
+        <footer><button type="button" id="back">上一步</button><button type="submit" class="primary">开始检测</button></footer>
       </form>
 
-      <div id="step-3" hidden>
+      <form id="step-3" novalidate hidden>
+        <p id="check-summary" class="hint" role="status"></p>
+        <progress id="check-progress" max="1" value="0" aria-label="检测进度"></progress>
+        <p class="toolbar"><input id="search" type="search" placeholder="搜索频道或分组" aria-label="搜索频道或分组">
+          <label class="check"><input id="only-ok" type="checkbox"><span>只看可访问</span></label>
+          <button type="button" id="pick-ok" class="link">选中可访问</button><button type="button" id="pick-none" class="link">全不选</button></p>
+        <ul id="results" class="rows"></ul>
+        <p id="plain-http" class="alert warn" hidden></p>
+        <div id="refused" class="alert warn" hidden><p id="refused-text"></p>
+          <button type="button" id="allow-refused">我有权播放，授权这些主机并重新检测</button></div>
+        <label id="autostart-choice" class="check"><input id="autostart-box" type="checkbox" checked><span>开机后自动在后台运行</span></label>
+        <footer><button type="button" id="back-to-hosts">上一步</button><button type="button" id="stop-check">停止检测</button><button type="submit" id="add" class="primary">添加所选</button></footer>
+      </form>
+
+      <div id="step-4" hidden>
         <p>已经可以使用了。信号源会定时更新，无需再操作。</p>
         <p class="hint">在电视盒子、手机等设备的播放软件里填写下面任一地址：</p>
         <ul id="done-addresses" class="addresses"></ul>
@@ -102,7 +133,7 @@
       </div>
       <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" class="panel" hidden>
         <section class="card">
-          <div class="card-head"><h2>订阅来源</h2><button type="button" id="new-source" class="primary">＋ 新增来源</button></div>
+          <div class="card-head"><h2>订阅来源</h2><span class="actions"><button type="button" id="new-source">＋ 手动添加</button><button type="button" id="import-list" class="primary">导入列表并检测</button></span></div>
           <div class="card-body"><table id="sources"></table></div>
         </section><section class="card">
           <div class="card-head"><h2>来源健康</h2></div>
@@ -139,8 +170,8 @@
         </section>
         <section class="card">
           <div class="card-head"><h2>安全与诊断</h2></div>
-          <div class="card-body"><p class="hint">怀疑令牌泄露时请更换，旧令牌立即失效。运行日志在磁盘上是加密的，下载的是解密后的副本，发给他人前请先检查。</p>
-            <p class="actions"><button type="button" id="replace-token">更换管理令牌</button><button type="button" id="download-log">下载运行日志</button></p></div>
+          <div class="card-body"><p class="hint">运行日志在磁盘上是加密的，下载的是解密后的副本，发给他人前请先检查。</p>
+            <p class="actions"><button type="button" id="change-password">修改管理密码</button><button type="button" id="download-log">下载运行日志</button></p></div>
         </section>
         <form id="settings" novalidate>
           <section class="card">
@@ -167,10 +198,17 @@
     </div>
   </div>
 
+  <dialog id="dlg-password" aria-labelledby="h-password">
+    <form id="set-password">
+      <h2 id="h-password">修改管理密码</h2>
+      <div class="fields"><label class="field wide"><span>当前密码</span><input name="current" type="password" autocomplete="current-password" required></label><label class="field wide"><span>新密码（至少 8 位）</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><label class="field wide"><span>再输入一次</span><input name="again" type="password" autocomplete="new-password" required></label></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">保存</button></footer>
+    </form>
+  </dialog>
   <dialog id="dlg-grant" aria-labelledby="h-grant">
     <form id="add-grant">
       <h2 id="h-grant">新增授权</h2>
-      <div class="fields"><label class="field "><span>标识</span><input name="id" required></label><label class="field "><span>主机名或 IP</span><input name="host" required></label><label class="field "><span>路径前缀（可空）</span><input name="pathPrefix" ></label><label class="field "><span>有效期至（可空）</span><input name="validUntil" type="date"></label><label class="field wide"><span>授权依据</span><input name="basis" required></label><label class="check wide"><input name="lan" type="checkbox"><span>家庭内网设备（允许 HTTP、RTSP、RTMP）</span></label></div>
+      <div class="fields"><label class="field "><span>标识</span><input name="id" required></label><label class="field "><span>主机名或 IP</span><input name="host" required></label><label class="field "><span>路径前缀（可空）</span><input name="pathPrefix" ></label><label class="field "><span>有效期至（可空）</span><input name="validUntil" type="date"></label><label class="field wide"><span>授权依据</span><input name="basis" required></label><label class="check wide"><input name="lan" type="checkbox"><span>局域网地址：家里的 NAS、路由器、摄像头等（允许 HTTP、RTSP、RTMP）</span></label></div>
       <footer><button type="button" class="close">取消</button><button type="submit" class="primary">添加</button></footer>
     </form>
   </dialog>

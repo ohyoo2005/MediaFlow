@@ -14,15 +14,18 @@ public record ManagedConfig(long revision, List<AuthorizationPolicy.Grant> grant
         return new ManagedConfig(0, List.of(), List.of(), List.of());
     }
 
+    /** Of each kind: well above the largest public lists, still small enough to keep in memory. */
+    public static final int LIMIT = 5000;
+
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern HOST = Pattern.compile("(\\*\\.)?[A-Za-z0-9.-]{1,253}|\\[[0-9A-Fa-f:.]{2,45}]");
     private static final Pattern WEB = Pattern.compile("(?i)https?://[^\\s]{1,2000}");
 
     /** @throws IllegalArgumentException naming the offending field */
     public void validate() {
-        limit("grants", grants, 200);
-        limit("sources", sources, 100);
-        limit("channels", channels, 2000);
+        limit("grants", grants, LIMIT);
+        limit("sources", sources, LIMIT);
+        limit("channels", channels, LIMIT);
         unique("grants.id", grants.stream().map(AuthorizationPolicy.Grant::id).toList());
         unique("sources.id", sources.stream().map(IptvEngine.Source::id).toList());
         unique("channels.name", channels.stream().map(c -> ChannelCatalog.normalize(text("channels.name", c.name())))

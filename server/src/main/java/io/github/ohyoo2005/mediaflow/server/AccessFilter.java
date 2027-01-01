@@ -1,5 +1,6 @@
 package io.github.ohyoo2005.mediaflow.server;
 
+import io.github.ohyoo2005.mediaflow.core.AdminCredential;
 import io.github.ohyoo2005.mediaflow.core.AuthThrottle;
 import io.github.ohyoo2005.mediaflow.core.Networks;
 import jakarta.servlet.FilterChain;
@@ -15,7 +16,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Management endpoints need the admin token (loopback only when none is configured).
+ * Management endpoints need the admin password or token (loopback only when there is none). The generated
+ * initial password only reaches what is needed to replace it.
  * Playlists and the guide need the playlist token when one is configured;
  * without one, they are served to private networks only.
  */
@@ -26,19 +28,24 @@ public class AccessFilter extends OncePerRequestFilter {
             + "connect-src 'self'; img-src 'self' data: https:; media-src 'self' blob:; worker-src 'self' blob:; "
             + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     private static final int UPLOAD_LIMIT = 6 * 1024 * 1024;
+    /** Thousands of grants, sources and channels. */
+    private static final int CONFIG_LIMIT = 8 * 1024 * 1024;
 
-    private final AdminToken adminToken;
+    private final AdminCredential credential;
     private final String playlistToken;
 
     private static final int BODY_LIMIT = 1024 * 1024;
+    private static final String BEARER = "Bearer ";
+    /** 428 Precondition Required: the page answers it with the change-password form. */
+    private static final int PASSWORD_MUST_CHANGE = 428;
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
     private final AuthThrottle throttle;
 
-    AccessFilter(MediaFlowProperties properties, AdminToken token, Clock clock) {
+    AccessFilter(MediaFlowProperties properties, AdminCredential credential, Clock clock) {
         this.throttle = new AuthThrottle(clock);
-        this.adminToken = token;
+        this.credential = credential;
         this.playlistToken = properties.playlistToken();
     }
 
@@ -56,16 +63,17 @@ public class AccessFilter extends OncePerRequestFilter {
             response.setHeader("Referrer-Policy", "no-referrer");
         }
         if (isManagement(path)) {
-            int refusal = refusal(request);
+            int refusal = refusal(request, path);
             if (refusal != 0) {
                 response.sendError(refusal);
                 return;
             }
             boolean upload = request.getMethod().equals("POST") && path.startsWith("/api/v1/import/");
+            int limit = upload ? UPLOAD_LIMIT : path.equals("/api/v1/config") ? CONFIG_LIMIT : BODY_LIMIT;
             if (request.getMethod().equals("PUT") || upload) {
                 // an undeclared length could be of any size
                 long length = request.getContentLengthLong();
-                if (length < 0 || length > (upload ? UPLOAD_LIMIT : BODY_LIMIT)) {
+                if (length < 0 || length > limit) {
                     response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
                     return;
                 }
@@ -84,18 +92,25 @@ public class AccessFilter extends OncePerRequestFilter {
     }
 
     /** @return the status to answer with, or 0 to let the request through */
-    private int refusal(HttpServletRequest request) throws IOException {
-        String expected = adminToken.value();
-        if (expected.isEmpty()) {
+    private int refusal(HttpServletRequest request, String path) throws IOException {
+        if (!credential.enabled()) {
             return InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
                     ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
         }
         String client = request.getRemoteAddr();
         if (throttle.blocked(client)) return 429;
         String header = request.getHeader("Authorization");
-        if (matches(header, "Bearer " + expected)) return 0;
+        if (header != null && header.startsWith(BEARER) && credential.matches(header.substring(BEARER.length()))) {
+            return credential.initialPassword().isPresent() && !neededToReplaceIt(request.getMethod(), path)
+                    ? PASSWORD_MUST_CHANGE : 0;
+        }
         if (header != null) throttle.failed(client);
         return HttpServletResponse.SC_UNAUTHORIZED;
+    }
+
+    private static boolean neededToReplaceIt(String method, String path) {
+        return (method.equals("GET") && path.equals("/api/v1/system"))
+                || (method.equals("POST") && path.equals("/api/v1/system/password"));
     }
 
     private static boolean isManagement(String path) {

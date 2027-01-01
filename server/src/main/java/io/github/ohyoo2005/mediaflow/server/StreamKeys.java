@@ -2,13 +2,16 @@ package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.Ids;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
 /** Names a published stream in a URL without revealing its address. */
 @Component
 class StreamKeys {
 
+    private final Map<String, String> keys = new ConcurrentHashMap<>();
     private final IptvEngine engine;
     private final MediaFlowProperties properties;
 
@@ -19,7 +22,8 @@ class StreamKeys {
 
     /** Unguessable when a playlist token is set, so segment requests need no query string. */
     String of(IptvEngine.Stream stream) {
-        return Ids.of(properties.playlistToken() + "\n" + stream.url());
+        // thousands of streams are searched for every playlist request: hash each address once
+        return keys.computeIfAbsent(stream.url(), url -> Ids.of(properties.playlistToken() + "\n" + url));
     }
 
     /** Only what is published and authorized right now. */

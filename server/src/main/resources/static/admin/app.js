@@ -7,6 +7,21 @@ const FIELDS = {
   domain: '域名须是公网域名', email: '邮箱格式不正确', challenge: '验证方式无效', dnsProvider: '请选择 DNS 服务商',
   dnsKeyId: '请填写 AccessKey ID', dnsSecret: '请填写密钥', acceptTerms: '请先同意服务条款'
 };
+const ERRORS = [
+  [/password needs (\d+) to (\d+)/, '密码须为 $1 到 $2 个字符'], [/without spaces/, '密码只能用字母、数字和符号，不含空格'],
+  [/too simple/, '密码太简单，请换一个'], [/current password/, '当前密码不正确'], [/old password is still/, '保存失败，原密码仍然有效'],
+  [/no channels were found/, '列表里没有找到频道'], [/larger than 5 MB/, '列表超过 5 MB'], [/could not be read: (.*)/, '读取列表失败：$1'],
+  [/^(grants|sources|channels) \(at most (\d+)\)/, '最多 $2 条'], [/check is already running/, '已有一个检测在进行，请稍候'],
+  [/none of the chosen/, '所选频道不在列表里，请重新读取列表']
+];
+function translate(message) {
+  const plain = message.replace(/^invalid /, '');
+  if (FIELDS[plain.split(':')[0]]) return FIELDS[plain.split(':')[0]];
+  const limit = plain.match(/^(grants|sources|channels) \(at most (\d+)\)/);
+  if (limit) return `${{ grants: '授权', sources: '来源', channels: '频道' }[limit[1]]}最多 ${limit[2]} 条`;
+  const found = ERRORS.find(([pattern]) => pattern.test(message));
+  return found ? message.match(found[0])[0].replace(found[0], found[1]) : message;
+}
 const REASONS = {
   no_grant: '没有授权', grant_expired: '授权已过期', insecure_transport: '公网地址未使用 HTTPS',
   blocked_keyword: '命中屏蔽词', rtsp_only_for_lan: 'RTSP/RTMP 仅限内网', encrypted: '内容已加密',
@@ -36,9 +51,9 @@ async function api(path, method = 'GET', body) {
   if (!response.ok) {
     // the server's own words only where no translation exists: they name the offending field
     const error = new Error(({
-      401: '令牌不正确', 403: '请先在配置文件设置 admin-token', 429: '失败次数过多，请一分钟后再试',
-      409: '已有任务在运行或配置已被他人修改', 404: '没有正在运行的任务'
-    })[response.status] || (data && data.error && (FIELDS[data.error.split(':')[0]] || data.error))
+      401: '密码不正确', 403: '请先在配置文件设置 admin-token', 428: '请先设置管理密码', 429: '失败次数过多，请一分钟后再试'
+    })[response.status] || (data && data.error && translate(data.error))
+      || { 409: '已有任务在运行或配置已被他人修改', 404: '没有正在运行的任务' }[response.status]
       || '请求失败 ' + response.status);
     error.status = response.status;
     throw error;
@@ -62,6 +77,37 @@ function element(tag, text, className) {
   return node;
 }
 
+const PAGE = 100;
+const views = {};
+
+/** A search box and page buttons around a table that has grown too long to scroll. */
+function pager(id, total, redraw) {
+  if (!views[id]) {
+    const view = { page: 0, query: '' };
+    view.search = document.createElement('input');
+    view.search.type = 'search';
+    view.search.placeholder = '搜索';
+    view.search.setAttribute('aria-label', '搜索');
+    view.bar = element('p', '', 'toolbar');
+    view.previous = element('button', '上一页');
+    view.next = element('button', '下一页');
+    view.previous.type = view.next.type = 'button';
+    view.count = element('span', '', 'hint');
+    view.bar.append(view.previous, view.count, view.next);
+    view.search.addEventListener('input', () => { view.query = view.search.value.toLowerCase(); view.page = 0; view.redraw(); });
+    view.previous.addEventListener('click', () => { view.page--; view.previous.blur(); view.redraw(); });
+    view.next.addEventListener('click', () => { view.page++; view.next.blur(); view.redraw(); });
+    $(id).before(view.search);
+    $(id).after(view.bar);
+    views[id] = view;
+  }
+  const view = views[id];
+  view.redraw = redraw;
+  view.search.hidden = total <= PAGE;
+  if (total <= PAGE) { view.query = ''; view.page = 0; }
+  return view;
+}
+
 /**
  * cells: strings, or [text, kind] for a coloured label.
  * On narrow screens each row becomes a card, labelled from data-label.
@@ -69,11 +115,19 @@ function element(tag, text, className) {
 function table(id, headings, items, cells, empty, action) {
   const target = $(id);
   if (target.contains(document.activeElement)) return; // do not pull the button from under the keyboard
+  const view = pager(id, items.length, () => table(id, headings, items, cells, empty, action));
+  const matching = view.query ? items.filter(item => JSON.stringify(item).toLowerCase().includes(view.query)) : items;
+  const pages = Math.max(1, Math.ceil(matching.length / PAGE));
+  view.page = Math.min(Math.max(0, view.page), pages - 1);
+  view.bar.hidden = pages < 2;
+  view.previous.disabled = view.page === 0;
+  view.next.disabled = view.page === pages - 1;
+  view.count.textContent = `第 ${view.page + 1} / ${pages} 页，共 ${matching.length} 条`;
   const head = document.createElement('thead');
   const headRow = head.insertRow();
   headings.concat(action ? [''] : []).forEach(h => headRow.append(element('th', h)));
   const body = document.createElement('tbody');
-  items.forEach((item, i) => {
+  matching.slice(view.page * PAGE, (view.page + 1) * PAGE).forEach(item => {
     const tr = body.insertRow();
     cells(item).forEach((cell, column) => {
       const td = tr.insertCell();
@@ -85,19 +139,19 @@ function table(id, headings, items, cells, empty, action) {
       const button = element('button', action.label, action.className);
       button.type = 'button';
       button.setAttribute('aria-label', `${action.label} ${action.name(item)}`);
-      button.addEventListener('click', () => { button.blur(); action.run(item, i); });
+      button.addEventListener('click', () => { button.blur(); action.run(item, items.indexOf(item)); });
       const td = tr.insertCell();
       td.className = 'row-action';
       td.append(button);
     }
   });
-  if (!items.length) {
+  if (!matching.length) {
     const td = body.insertRow().insertCell();
     td.colSpan = headings.length + (action ? 1 : 0);
     td.className = 'empty';
     td.textContent = empty;
   }
-  target.replaceChildren(...(items.length ? [head, body] : [body]));
+  target.replaceChildren(...(matching.length ? [head, body] : [body]));
 }
 
 function changed(text) {
@@ -173,7 +227,8 @@ function drawStatus(status, missing, sources) {
   $('refresh').disabled = status.running;
 
   $('missing').replaceChildren(...(missing.length
-    ? missing.map(c => element('li', `${c.group} · ${c.name}`)) : [element('li', '没有缺源的频道', 'none')]));
+    ? missing.slice(0, PAGE).map(c => element('li', `${c.group} · ${c.name}`)) : [element('li', '没有缺源的频道', 'none')]));
+  if (missing.length > PAGE) $('missing').append(element('li', `等 ${missing.length} 个`, 'none'));
   const reasons = Object.entries(report ? report.rejected : {}).sort((a, b) => b[1] - a[1])
     .map(([reason, count]) => [REASONS[reason] || reason, count]);
   for (const error of report ? report.sourceErrors : []) reasons.unshift(['来源出错：' + error, '—']);
@@ -230,7 +285,7 @@ async function monitor() {
   table('restreams', ['频道', '状态', '失败次数', '最近错误'], restreams,
     r => [r.channel, r.running ? ['运行中', 'good'] : ['等待重试', 'warn'], String(r.failures), r.lastError || '无'],
     '当前没有转流');
-  table('unmatched', ['名称', '次数'], unmatched.slice(0, 50), u => [u.name, String(u.count)], '没有未匹配的名称', {
+  table('unmatched', ['名称', '次数'], unmatched, u => [u.name, String(u.count)], '没有未匹配的名称', {
     label: '加为频道', name: u => u.name, run: u => {
       if (config.channels.some(c => c.name === u.name)) return;
       config.channels.push({ group: '未分组', name: u.name, aliases: [] });
@@ -269,7 +324,15 @@ TABS.forEach((tab, i) => {
 function signedIn(value) {
   $('app').hidden = !value;
   $('login-page').hidden = value;
+  $('password-page').hidden = true;
   if (!value) $('wizard').hidden = true;
+}
+
+function askForPassword() {
+  $('app').hidden = true;
+  $('login-page').hidden = true;
+  $('wizard').hidden = true;
+  $('password-page').hidden = false;
 }
 
 function drawSystem(system) {
@@ -277,16 +340,21 @@ function drawSystem(system) {
   $('autostart-setting').hidden = system.autostart === null;
   $('autostart').checked = system.autostart === true;
   drawAddresses($('addresses'), system.playlists);
-  $('replace-token').hidden = !system.tokenReplaceable;
+  $('change-password').hidden = !system.passwordChangeable;
   $('download-log').hidden = !system.logs;
 }
 
 async function load() {
+  const system = await api('system');
+  if (system.passwordInitial) {
+    askForPassword();
+    return;
+  }
+  $('password-page').hidden = true;
   config = await api('config');
   dirty = false;
   draw();
   drawSettings(await api('settings'));
-  const system = await api('system');
   drawSystem(system);
   if (system.needsSetup && !sessionStorage.getItem('skip-setup')) {
     showWizard(system);
@@ -295,6 +363,50 @@ async function load() {
   signedIn(true);
   await monitor();
 }
+
+/** Asks the server to act on what was just saved; one already running does so next time. */
+async function refreshNow() {
+  try {
+    await api('refresh', 'POST');
+  } catch (e) {
+    if (e.status !== 409) throw e;
+  }
+}
+
+/** The new password replaces the one this page signs in with. */
+async function setPassword(form, current) {
+  if (form.password.value !== form.again.value) throw new Error('两次输入的密码不一致');
+  await api('system/password', 'POST', { current, password: form.password.value });
+  token = form.password.value;
+  sessionStorage.setItem('token', token);
+}
+
+$('first-password').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  run(async () => {
+    await setPassword(form.elements, token);
+    form.reset();
+    say('密码已设置');
+    select('overview');
+    await load();
+  });
+});
+$('change-password').addEventListener('click', () => $('dlg-password').showModal());
+$('set-password').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  run(async () => {
+    await setPassword(form.elements, form.elements.current.value);
+    form.reset();
+    $('dlg-password').close();
+    say('密码已修改');
+  });
+});
+$('import-list').addEventListener('click', () => run(async () => {
+  if (dirty) throw new Error('请先保存或放弃当前的修改');
+  showWizard(await api('system'), true);
+}));
 
 function logout(text) {
   sessionStorage.removeItem('token');
@@ -323,12 +435,6 @@ function download(name, type, text) {
   URL.revokeObjectURL(link.href);
 }
 
-$('replace-token').addEventListener('click', () => run(async () => {
-  if (!window.confirm('更换后，其他已登录的浏览器需要用新令牌重新登录。继续？')) return;
-  token = (await api('system/token', 'POST')).token;
-  sessionStorage.setItem('token', token);
-  say('令牌已更换');
-}));
 $('download-log').addEventListener('click', () => run(async () => {
   const response = await fetch('/api/v1/logs', { headers: { Authorization: 'Bearer ' + token } });
   if (!response.ok) throw new Error('日志读取失败 ' + response.status);
@@ -378,7 +484,8 @@ $('save').addEventListener('click', () => run(async () => {
   config = await api('config', 'PUT', { revision, grants, sources, channels });
   dirty = false;
   draw();
-  say('已保存并生效；新来源和频道在下次刷新后出现');
+  await refreshNow();
+  say('已保存，正在更新频道');
   await monitor();
 }));
 $('reload').addEventListener('click', () => run(async () => { await load(); say('已重新载入'); }));
