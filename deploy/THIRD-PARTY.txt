@@ -17,4 +17,8 @@ hls.js (in the built-in player)
 IPTV Studio Pro (the built-in player is adapted from it)
   MIT License, Copyright (c) 2026 Lojewski Studio. https://github.com/LojewskiStudio/iptv-studio-pro
 
+QR Code Generator (static/vendor/qrcode.js, device links)
+  MIT License, Copyright (c) 2009 Kazuhiko Arase. https://github.com/kazuhikoarase/qrcode-generator
+  "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
+
 Java libraries inside mediaflow.jar keep their own licence files under META-INF.

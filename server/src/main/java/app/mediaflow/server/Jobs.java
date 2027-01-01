@@ -64,6 +64,10 @@ public class Jobs {
         return epg;
     }
 
+    Duration interval() {
+        return settings.refreshInterval(configuredInterval);
+    }
+
     RefreshService refreshes() {
         return refreshes;
     }

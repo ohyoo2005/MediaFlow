@@ -21,6 +21,7 @@ public final class LogCipher {
     static final String PREFIX = "v1:";
     private static final int IV = 12;
 
+    private static final Pattern DEVICE_LINK = Pattern.compile("(/sub/)[A-Za-z0-9._-]+");
     private static final Pattern USER_INFO = Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@");
     private static final Pattern SECRET = Pattern.compile(
             "(?i)((?:token|secret|password|passwd|auth|auth_key|sign|signature|key)=|bearer\\s+|generated one:\\s*)"
@@ -52,7 +53,8 @@ public final class LogCipher {
 
     /** Removes what must not be kept even encrypted: credentials inside addresses and headers. */
     public static String redact(String text) {
-        return SECRET.matcher(USER_INFO.matcher(text).replaceAll("$1***@")).replaceAll("$1***");
+        String links = DEVICE_LINK.matcher(text).replaceAll("$1***");
+        return SECRET.matcher(USER_INFO.matcher(links).replaceAll("$1***@")).replaceAll("$1***");
     }
 
     public String seal(String line) {

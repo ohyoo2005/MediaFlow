@@ -14,6 +14,7 @@ import java.io.FilterOutputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Map;
@@ -58,46 +59,55 @@ class PlayController {
 
     /** Every address is on this server, so the page needs no permission to reach anywhere else. */
     @GetMapping(value = "/player/playlist.m3u", produces = "audio/x-mpegurl;charset=UTF-8")
-    String playlist() {
-        String guide = jobs.epg() == null ? null : "/epg.xml" + keys.tokenQuery();
-        return Playlists.m3u(engine.streams(), guide, s -> "/play/" + keys.of(s) + "/index.m3u8",
-                s -> logos.find(s.name()).isPresent() ? "/logos/" + s.channelId() + keys.tokenQuery()
+    String playlist(HttpServletRequest request) {
+        String root = request.getContextPath();
+        String guide = jobs.epg() == null ? null : root + "/epg.xml" + keys.tokenQuery();
+        return Playlists.m3u(engine.streams(), guide, s -> root + "/play/" + keys.of(s) + "/index.m3u8",
+                s -> logos.find(s.name()).isPresent() ? root + "/logos/" + s.channelId() + keys.tokenQuery()
                         : engine.sourceLogo(s.channelId()).orElse(null));
     }
 
     /** One line of a channel; the built-in player does its own switching between them. */
     @GetMapping("/play/{key}/index.m3u8")
-    ResponseEntity<byte[]> play(@PathVariable String key, @RequestParam(required = false) String q)
-            throws IOException, InterruptedException {
+    ResponseEntity<byte[]> play(@PathVariable String key, @RequestParam(required = false) String q,
+                                HttpServletRequest request) throws IOException, InterruptedException {
         var stream = keys.find(key);
         if (stream.isEmpty()) return ResponseEntity.notFound().build();
-        return answer(live.line(stream.get(), SMOOTH.equals(q)));
+        return answer(live.line(stream.get(), SMOOTH.equals(q)), request.getContextPath());
     }
 
     /** A whole channel for television apps: the server picks the line and switches when one fails. */
     @GetMapping("/live/{channel}/index.m3u8")
-    ResponseEntity<byte[]> channel(@PathVariable String channel, @RequestParam(required = false) String q)
-            throws IOException, InterruptedException {
+    ResponseEntity<byte[]> channel(@PathVariable String channel, @RequestParam(required = false) String q,
+                                   HttpServletRequest request) throws IOException, InterruptedException {
         var lines = engine.streams().stream().filter(s -> s.channelId().equals(channel)).toList();
         if (lines.isEmpty()) return ResponseEntity.notFound().build();
-        return answer(live.channel(lines, SMOOTH.equals(q)));
+        return answer(live.channel(lines, SMOOTH.equals(q)), request.getContextPath());
     }
 
-    private ResponseEntity<byte[]> answer(LivePlayback.Answer answer) {
-        if (answer.media() != null) return media(answer.media());
+    private ResponseEntity<byte[]> answer(LivePlayback.Answer answer, String root) {
+        if (answer.media() != null) return media(answer.media(), root);
         // the key is one the server derived, never text taken from the request
         return ResponseEntity.status(HttpStatus.FOUND)
-                .location(URI.create("/hls/" + answer.restream() + "/index.m3u8")).build();
+                .location(URI.create(root + "/hls/" + answer.restream() + "/index.m3u8")).build();
     }
 
     @GetMapping("/play/r/{token}")
-    ResponseEntity<byte[]> resource(@PathVariable String token) throws IOException, InterruptedException {
-        return proxy.resource(token).map(PlayController::media).orElseGet(() -> ResponseEntity.notFound().build());
+    ResponseEntity<byte[]> resource(@PathVariable String token, HttpServletRequest request)
+            throws IOException, InterruptedException {
+        return proxy.resource(token).map(found -> media(found, request.getContextPath()))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    private static ResponseEntity<byte[]> media(PlaybackProxy.Media media) {
+    /** Addresses inside a rewritten list are this server's own; they stay behind the device link. */
+    private static ResponseEntity<byte[]> media(PlaybackProxy.Media media, String root) {
+        byte[] body = media.body();
+        if (!root.isEmpty() && media.type().equals(HLS)) {
+            body = new String(body, StandardCharsets.UTF_8).replace("/play/r/", root + "/play/r/")
+                    .getBytes(StandardCharsets.UTF_8);
+        }
         return ResponseEntity.ok().header("Content-Type", media.type()).header("Cache-Control", "no-cache")
-                .header("X-Content-Type-Options", "nosniff").body(media.body());
+                .header("X-Content-Type-Options", "nosniff").body(body);
     }
 
     /** RTSP, RTMP and non-HLS streams; the key selects a published stream, never an arbitrary URL. */

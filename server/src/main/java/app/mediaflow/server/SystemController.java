@@ -7,13 +7,9 @@ import app.mediaflow.core.Desktop;
 import app.mediaflow.core.LogCipher;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
-import java.net.Inet4Address;
-import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -43,13 +39,13 @@ class SystemController {
     private final AdminCredential credential;
     private final StreamKeys keys;
     private final Autostart autostart;
-    private final PrimaryConnector primary;
+    private final ServiceAddresses addresses;
 
     private final AuditLog audit;
     private final LogCipher cipher;
 
     SystemController(IptvController iptv, MediaFlowProperties properties, AdminCredential credential, StreamKeys keys,
-                     Autostart autostart, PrimaryConnector primary, AuditLog audit, LogCipher cipher) {
+                     Autostart autostart, ServiceAddresses addresses, AuditLog audit, LogCipher cipher) {
         this.audit = audit;
         this.cipher = cipher;
         this.iptv = iptv;
@@ -57,7 +53,7 @@ class SystemController {
         this.credential = credential;
         this.keys = keys;
         this.autostart = autostart;
-        this.primary = primary;
+        this.addresses = addresses;
     }
 
     private static boolean desktop() {
@@ -72,20 +68,7 @@ class SystemController {
 
     /** The addresses other devices in the home can use. */
     private List<String> playlists() throws SocketException {
-        if (!properties.publicUrl().isBlank()) {
-            return List.of(properties.publicUrl().replaceAll("/+$", "") + "/playlist.m3u" + keys.tokenQuery());
-        }
-        var found = new ArrayList<String>();
-        for (var network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-            if (!network.isUp() || network.isLoopback() || network.isVirtual()) continue;
-            for (var address : Collections.list(network.getInetAddresses())) {
-                if (address instanceof Inet4Address && address.isSiteLocalAddress()) {
-                    found.add("http://" + address.getHostAddress() + ":" + primary.get().getLocalPort()
-                            + "/playlist.m3u" + keys.tokenQuery());
-                }
-            }
-        }
-        return found;
+        return addresses.bases().stream().map(base -> base + "/playlist.m3u" + keys.tokenQuery()).toList();
     }
 
     /** Replaces the initial password, or changes the owner's own. */

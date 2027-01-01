@@ -52,7 +52,7 @@
 - 指标：`mediaflow_streams_published`、`mediaflow_refresh_seconds{outcome}`、`mediaflow_candidates_rejected_total{reason}`。
   建议告警：发布数为 0，或 `outcome="failure"` 增加。
 - 网络：默认仅限家庭局域网；远程访问优先用 VPN。确需公网开放时必须启用 HTTPS，并设置 `admin-token` 与 `playlist-token`。
-- 升级：`docker compose pull && docker compose up -d`。回滚时指定旧版本标签。
+- 升级：从源码构建的执行 `git pull && docker compose up -d --build`；用已发布镜像的设置 `MEDIAFLOW_IMAGE=<镜像:版本>` 后 `docker compose pull && docker compose up -d`。回滚时指定旧版本。
 
 ## HTTPS
 
@@ -105,6 +105,13 @@ Android 7.1.1 之前的系统（部分旧电视与盒子）默认不信任 Let's
 ## 转流（RTSP / RTMP）
 - 默认只转封装（`restream-video: copy`）。旧设备放不了时设 `restream-video: h264`（占 CPU），可配 `restream-max-height: 720`。
 - 进程退出或 20 秒无输出会停止，按 5 秒起、最长 60 秒的间隔在下次请求时重试；原因见概览页“实时转流”。
+
+## 设备接入与自检
+- `data/devices.txt`（设备记录与“仅限已配对设备”开关）、`data/device.key`（签名密钥）随数据目录一起备份。
+- 记录文件损坏时：原文件存为 `devices.txt.damaged`，读不出的设备视为吊销，并暂停匿名访问；在本机管理页面核对后关闭开关。
+- 把自己挡在外面时：本机访问不受开关限制；或删除 `devices.txt` 后重启。
+- 反向代理须传递客户端地址与协议（`compose.cloud.yml` 已设置），否则限速会按代理地址合并计算。不要在代理开启含完整路径的访问日志：路径里有设备链接。
+- 监控：用“只读监控”设备轮询 `/api/v1/health/report`。
 
 ## 日志与磁盘
 - 审计日志 `data/audit.log`（加密，约 2 MB 上限）。应用包与双击运行另有 `data/mediaflow.log`（加密，总量 40 MB 上限）。
