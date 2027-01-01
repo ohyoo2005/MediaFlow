@@ -74,7 +74,7 @@ def a_device_gets_a_link_and_loses_it(page, base):
     no_sideways_scroll(page, "device link")
     page.click("#dlg-access button.primary")
 
-    player = page.context.new_page()
+    player = page.context.browser.new_page()
     refused = []
     player.on("console", lambda m: "Content Security Policy" in m.text and refused.append(m.text))
     player.goto(link)
