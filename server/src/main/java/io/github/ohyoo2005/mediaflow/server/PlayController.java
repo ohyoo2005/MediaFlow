@@ -5,14 +5,17 @@ import io.github.ohyoo2005.mediaflow.core.LivePlayback;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.PlaybackProxy;
 import io.github.ohyoo2005.mediaflow.core.Playlists;
+import io.github.ohyoo2005.mediaflow.core.Relay;
 import io.github.ohyoo2005.mediaflow.core.SafeFetcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.FilterOutputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -37,10 +40,10 @@ class PlayController {
     private final StreamKeys keys;
     private final LivePlayback live;
     private final PlaybackProxy proxy;
-    private final SafeFetcher fetcher;
+    private final Relay reader;
     private final LogoLibrary logos;
     private final Jobs jobs;
-    private final Map<String, InputStream> relays = new ConcurrentHashMap<>();
+    private final Map<String, OutputStream> relays = new ConcurrentHashMap<>();
 
     PlayController(IptvEngine engine, StreamKeys keys, LivePlayback live, PlaybackProxy proxy,
                    SafeFetcher fetcher, LogoLibrary logos, Jobs jobs) {
@@ -48,7 +51,7 @@ class PlayController {
         this.keys = keys;
         this.live = live;
         this.proxy = proxy;
-        this.fetcher = fetcher;
+        this.reader = new Relay(fetcher, Duration.ofSeconds(20));
         this.logos = logos;
         this.jobs = jobs;
     }
@@ -138,15 +141,20 @@ class PlayController {
             response.sendError(HttpServletResponse.SC_NOT_FOUND);
             return;
         }
-        var upstream = fetcher.open(stream.get().url());
-        var previous = relays.put(key, upstream);
-        // one connection per channel: a stalled one must not stay behind its replacement
-        if (previous != null) previous.close();
-        try (upstream) {
-            response.setContentType("application/octet-stream");
-            upstream.transferTo(response.getOutputStream());
+        response.setContentType("application/octet-stream");
+        // one connection per channel: a replaced one fails on its next write and ends
+        var out = new FilterOutputStream(response.getOutputStream()) {
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws IOException {
+                if (relays.get(key) != this) throw new IOException("replaced");
+                out.write(bytes, offset, length);
+            }
+        };
+        relays.put(key, out);
+        try {
+            reader.copy(stream.get().url(), out);
         } finally {
-            relays.remove(key, upstream);
+            relays.remove(key, out);
         }
     }
 

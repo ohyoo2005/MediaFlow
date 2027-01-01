@@ -5,7 +5,7 @@
 services:
   mediaflow:
     restart: always
-    mem_limit: 1g
+    mem_limit: 2g   # two transcodes beside the Java heap
     pids_limit: 512
     environment:
       MEDIAFLOW_ADMIN_TOKEN: ${MEDIAFLOW_ADMIN_TOKEN:?a random string of 16 or more characters}

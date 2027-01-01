@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -23,8 +23,22 @@ public final class LineHealth {
     private record Seen(int hash, long since, long last) {}
 
     private final Clock clock;
-    private final Map<String, Penalty> penalties = new HashMap<>();
-    private final Map<String, Seen> seen = new HashMap<>();
+    private static final int REMEMBERED = 5000;
+
+    private final Map<String, Penalty> penalties = bounded();
+    private final Map<String, Seen> seen = bounded();
+
+    /** Addresses with changing tokens must not accumulate for ever. */
+    private static <V> Map<String, V> bounded() {
+        return new LinkedHashMap<>(16, 0.75f, true) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
+                return size() > REMEMBERED;
+            }
+        };
+    }
 
     public LineHealth(Clock clock) {
         this.clock = clock;
@@ -38,6 +52,11 @@ public final class LineHealth {
         seen.remove(url);
     }
 
+    /** What plays is forgiven: an old hiccup must not count for ever. */
+    public synchronized void succeeded(String url) {
+        penalties.remove(url);
+    }
+
     /** Ranked order, with cooling lines last, soonest due first. */
     public synchronized <T> List<T> order(List<T> lines, Function<T, String> url) {
         long now = clock.millis();
@@ -49,7 +68,10 @@ public final class LineHealth {
 
     /** Counts a standing playlist against its line, as one step. */
     public synchronized void failIfStale(String playlistUrl, String line, byte[] playlist) {
-        if (stale(playlistUrl, playlist)) failed(line);
+        if (stale(playlistUrl, playlist)) {
+            failed(line);
+            seen.remove(playlistUrl); // counted once; it has another 30 seconds to move
+        }
     }
 
     /** True for a live media playlist that has not moved while someone kept asking for it. */

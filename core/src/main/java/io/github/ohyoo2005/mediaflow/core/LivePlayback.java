@@ -17,6 +17,8 @@ public final class LivePlayback {
     /** Appended to a stream key to name its small transcode. */
     public static final String SMOOTH = "-sd";
 
+    private static final java.time.Duration PATIENCE = java.time.Duration.ofSeconds(12);
+
     private final PlaybackProxy proxy;
     private final Restreamer restreamer;
     private final LineHealth health;
@@ -36,19 +38,18 @@ public final class LivePlayback {
     /** @throws IOException when no line of the channel can be played */
     public Answer channel(List<IptvEngine.Stream> lines, boolean smooth) throws IOException, InterruptedException {
         IOException last = new IOException("no line can be played");
+        Answer standing = null;
         for (var line : health.order(lines, IptvEngine.Stream::url)) {
             try {
                 var answer = line(line, smooth);
-                if (answer.media() == null) {
-                    // a restream is started now, so that the next line can be tried if it cannot run
-                    if (answer.restream().endsWith(SMOOTH) || segments(line, false) != null) return answer;
+                if (answer.media() != null) {
+                    if (!health.stale(line.url(), answer.media().body())) return answer;
                     health.failed(line.url());
-                    continue;
+                    // better a playlist that stands still than none, if nothing else turns up
+                    standing = standing == null ? answer : standing;
+                } else if (answer.restream().endsWith(SMOOTH) || playable(line)) {
+                    return answer;
                 }
-                if (!health.stale(line.url(), answer.media().body())) return answer;
-                health.failed(line.url());
-                // better a playlist that stands still than none, if nothing else turns up
-                if (lines.size() == 1) return answer;
             } catch (SafeFetcher.Denied denied) {
                 last = denied;
             } catch (IOException e) {
@@ -56,14 +57,28 @@ public final class LivePlayback {
                 last = e;
             }
         }
+        if (standing != null) return standing;
         throw last;
+    }
+
+    /** A restream is started now, so that the next line can be tried if it cannot run. */
+    private boolean playable(IptvEngine.Stream line) throws IOException, InterruptedException {
+        String name = key.apply(line);
+        if (!restreamer.hasRoom(name)) return false; // busy here: nothing wrong with the line
+        if (restreamer(line, name) != null && restreamer.awaitPlayable(name, PATIENCE)) {
+            health.succeeded(line.url());
+            return true;
+        }
+        health.failed(line.url());
+        return false;
     }
 
     /** One particular line, for players that do their own switching. A restream starts when asked for. */
     public Answer line(IptvEngine.Stream stream, boolean smooth) throws IOException, InterruptedException {
         String name = key.apply(stream);
         // a transcoder that is missing, full or failing must not take away the picture that works without it
-        if (smooth && restreamer.openSmooth(name + SMOOTH, stream.url(), relay.apply(name + SMOOTH)) != null) {
+        if (smooth && restreamer.openSmooth(name + SMOOTH, stream.url(), relay.apply(name + SMOOTH)) != null
+                && restreamer.awaitPlayable(name + SMOOTH, PATIENCE)) {
             return new Answer(null, name + SMOOTH);
         }
         if (!Restreamer.handles(stream.url())) {

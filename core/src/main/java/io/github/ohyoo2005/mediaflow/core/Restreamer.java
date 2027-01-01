@@ -148,6 +148,39 @@ public final class Restreamer implements AutoCloseable {
         return start(key, relay, options);
     }
 
+    /** False while every slot is taken; small transcodes never take the last one. */
+    public synchronized boolean hasRoom(String key) {
+        if (sessions.containsKey(key)) return true;
+        if (sessions.size() >= maxSessions) return false;
+        return !key.endsWith(LivePlayback.SMOOTH) || sessions.keySet().stream()
+                .filter(k -> k.endsWith(LivePlayback.SMOOTH)).count() < Math.max(1, maxSessions - 1);
+    }
+
+    /**
+     * Waits until the restream has something to play.
+     *
+     * @return false if it ended or stayed silent; it is then stopped and will be retried later
+     */
+    public boolean awaitPlayable(String key, Duration patience) throws InterruptedException {
+        long until = System.nanoTime() + patience.toNanos();
+        while (true) {
+            synchronized (this) {
+                var session = sessions.get(key);
+                if (session == null) return false;
+                if (Files.exists(session.directory.resolve("index.m3u8"))) return true;
+                if (!session.process.isAlive()) {
+                    fail(key, "ffmpeg ended with code " + session.process.exitValue());
+                    return false;
+                }
+                if (System.nanoTime() >= until) {
+                    fail(key, "no output after " + patience.toSeconds() + "s");
+                    return false;
+                }
+            }
+            Thread.sleep(100);
+        }
+    }
+
     private Path start(String key, String url, Options wanted) throws IOException {
         Path directory = root.resolve(key).normalize();
         if (!directory.startsWith(root) || directory.equals(root)) throw new SafeFetcher.Denied("invalid_key");
@@ -161,7 +194,7 @@ public final class Restreamer implements AutoCloseable {
         }
         var failure = failures.get(key);
         if (failure != null && clock.millis() < failure.retryAt()) return null;
-        if (sessions.size() >= maxSessions) return null;
+        if (!hasRoom(key)) return null;
         if (freeSpace.getAsLong() < MINIMUM_FREE) {
             record(key, "not enough disk space");
             return null;
