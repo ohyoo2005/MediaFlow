@@ -2,6 +2,7 @@ package app.mediaflow.server;
 
 import app.mediaflow.core.ChannelCatalog;
 import app.mediaflow.core.ConfigService;
+import app.mediaflow.core.Ids;
 import app.mediaflow.core.IptvEngine;
 import app.mediaflow.core.LivePlayback;
 import app.mediaflow.core.LogoLibrary;
@@ -23,6 +24,7 @@ import java.util.function.Function;
 import java.util.zip.GZIPOutputStream;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.MediaTypeFactory;
@@ -83,8 +85,16 @@ public class IptvController {
         var streams = streams(ip);
         if (streams == null || !(mode == null || mode.equals("auto"))) return ResponseEntity.badRequest().build();
         String guide = jobs.epg() == null ? null : base() + "/epg.xml" + keys.tokenQuery();
-        if (mode == null) return ResponseEntity.ok(Playlists.m3u(streams, guide, playUrl(), logoUrl()));
-        return ResponseEntity.ok(Playlists.m3u(perChannel(streams), guide, channelUrl("smooth".equals(q)), logoUrl()));
+        // a linked device gets addresses on this server only, so sources stay private and revoking works
+        if (mode == null && !DeviceLink.current()) {
+            return tagged(Playlists.m3u(streams, guide, playUrl(), logoUrl()));
+        }
+        return tagged(Playlists.m3u(perChannel(streams), guide, channelUrl("smooth".equals(q)), logoUrl()));
+    }
+
+    /** With a version, so a player that already has this list is told so instead of being sent it again. */
+    private static ResponseEntity<String> tagged(String body) {
+        return ResponseEntity.ok().eTag("\"" + Ids.of(body) + "\"").cacheControl(CacheControl.noCache()).body(body);
     }
 
     private static List<IptvEngine.Stream> perChannel(List<IptvEngine.Stream> streams) {
@@ -104,7 +114,8 @@ public class IptvController {
     ResponseEntity<String> txt(@RequestParam(required = false) String ip) {
         var streams = streams(ip);
         if (streams == null) return ResponseEntity.badRequest().build();
-        return ResponseEntity.ok(Playlists.txt(streams, playUrl()));
+        if (!DeviceLink.current()) return tagged(Playlists.txt(streams, playUrl()));
+        return tagged(Playlists.txt(perChannel(streams), channelUrl(false)));
     }
 
     /** @return null for an unknown address family */
@@ -238,7 +249,7 @@ public class IptvController {
 
     private String base() {
         String configured = properties.publicUrl();
-        if (!configured.isBlank()) return configured.replaceAll("/+$", "");
+        if (!configured.isBlank()) return configured.replaceAll("/+$", "") + DeviceLink.contextPath();
         return ServletUriComponentsBuilder.fromCurrentContextPath().toUriString();
     }
 

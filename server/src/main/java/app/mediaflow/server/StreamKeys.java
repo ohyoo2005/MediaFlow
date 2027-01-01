@@ -31,8 +31,12 @@ class StreamKeys {
         return engine.streams().stream().filter(s -> of(s).equals(key)).findFirst();
     }
 
-    /** Empty, or the query that lets a player through when a playlist token is set. */
+    /**
+     * Empty, or the query that lets a player through when a playlist token is set. A device link needs no
+     * token, and must never carry the shared one: revoking the link would not take that back.
+     */
     String tokenQuery() {
-        return properties.playlistToken().isEmpty() ? "" : "?token=" + properties.playlistToken();
+        return DeviceLink.current() || properties.playlistToken().isEmpty()
+                ? "" : "?token=" + properties.playlistToken();
     }
 }

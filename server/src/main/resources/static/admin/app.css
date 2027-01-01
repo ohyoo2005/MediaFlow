@@ -223,3 +223,12 @@ input[type=search] { margin-bottom: 0; }
 .rows .check { flex: 1 1 220px; flex-wrap: wrap; min-width: 0; }
 .alert p { margin: 0 0 8px; }
 .alert button { height: auto; min-height: var(--control); white-space: normal; }
+
+.notices { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .5rem; }
+.notices li { display: flex; gap: 1rem; justify-content: space-between; align-items: center; margin: 0; }
+.alert.bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad-line); }
+.row-action button + button { margin-left: .5rem; }
+.code { font-size: 2.5rem; letter-spacing: .4rem; text-align: center; font-variant-numeric: tabular-nums; }
+#access-qr { display: block; margin: 0 auto 1rem; max-width: 100%; border-radius: 4px; }
+td.row-action { white-space: nowrap; }
+.addresses li > button { display: block; margin-top: .25rem; }

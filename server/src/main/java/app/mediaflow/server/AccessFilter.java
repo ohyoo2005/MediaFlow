@@ -2,6 +2,8 @@ package app.mediaflow.server;
 
 import app.mediaflow.core.AdminCredential;
 import app.mediaflow.core.AuthThrottle;
+import app.mediaflow.core.DeviceRegistry;
+import app.mediaflow.core.MediaAccess;
 import app.mediaflow.core.Networks;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -12,14 +14,15 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Management endpoints need the admin password or token (loopback only when there is none). The generated
  * initial password only reaches what is needed to replace it.
- * Playlists and the guide need the playlist token when one is configured;
- * without one, they are served to private networks only.
+ * Playlists and streams are for device links, the playlist token or the private network, as
+ * {@link MediaAccess} decides. A monitoring device may read the state and nothing else.
  */
 @Component
 public class AccessFilter extends OncePerRequestFilter {
@@ -41,9 +44,15 @@ public class AccessFilter extends OncePerRequestFilter {
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    private final AuthThrottle throttle;
+    private static final int PAIR_LIMIT = 1024;
+    private static final Set<String> MONITORED = Set.of("/api/v1/status", "/api/v1/health/report",
+            "/api/v1/runs", "/api/v1/sources/status", "/api/v1/missing");
 
-    AccessFilter(MediaFlowProperties properties, AdminCredential credential, Clock clock) {
+    private final AuthThrottle throttle;
+    private final DeviceRegistry devices;
+
+    AccessFilter(MediaFlowProperties properties, AdminCredential credential, DeviceRegistry devices, Clock clock) {
+        this.devices = devices;
         this.throttle = new AuthThrottle(clock);
         this.credential = credential;
         this.playlistToken = properties.playlistToken();
@@ -62,33 +71,34 @@ public class AccessFilter extends OncePerRequestFilter {
             response.setHeader("X-Content-Type-Options", "nosniff");
             response.setHeader("Referrer-Policy", "no-referrer");
         }
-        if (isManagement(path)) {
-            int refusal = refusal(request, path);
-            if (refusal != 0) {
-                response.sendError(refusal);
-                return;
-            }
+        int refused = 0;
+        if (path.equals(DeviceFilter.PAIR) && request.getMethod().equals("POST")) {
+            refused = oversized(request, PAIR_LIMIT);
+        } else if (isManagement(path)) {
+            refused = refusal(request, path);
             boolean upload = request.getMethod().equals("POST") && path.startsWith("/api/v1/import/");
             int limit = upload ? UPLOAD_LIMIT : path.equals("/api/v1/config") ? CONFIG_LIMIT : BODY_LIMIT;
-            if (request.getMethod().equals("PUT") || upload) {
-                // an undeclared length could be of any size
-                long length = request.getContentLengthLong();
-                if (length < 0 || length > limit) {
-                    response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
-                    return;
-                }
-            }
-        } else if (isPlaylist(path) && !playlistToken.isEmpty()
-                && !matches(request.getParameter("token"), playlistToken)) {
-            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
-            return;
-        } else if (playlistToken.isEmpty() && (isPlaylist(path) || isStream(path))
-                && !Networks.isPrivate(InetAddress.getByName(request.getRemoteAddr()))) {
-            // without a token nothing is given to the internet, however the port became reachable
-            response.sendError(HttpServletResponse.SC_FORBIDDEN);
+            boolean bounded = upload || request.getMethod().equals("PUT")
+                    || path.startsWith("/api/v1/devices") && request.getMethod().equals("POST")
+                    && !path.endsWith("/reset");
+            if (refused == 0 && bounded) refused = oversized(request, limit);
+        } else if (isPlaylist(path) || isStream(path)) {
+            var client = InetAddress.getByName(request.getRemoteAddr());
+            refused = MediaAccess.decide(isPlaylist(path), DeviceLink.linked(request), !playlistToken.isEmpty(),
+                    matches(request.getParameter("token"), playlistToken), Networks.isPrivate(client),
+                    client.isLoopbackAddress(), devices.requirePairing());
+        }
+        if (refused != 0) {
+            response.sendError(refused);
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    /** An undeclared length could be of any size. */
+    private static int oversized(HttpServletRequest request, int limit) {
+        long length = request.getContentLengthLong();
+        return length < 0 || length > limit ? HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE : 0;
     }
 
     /** @return the status to answer with, or 0 to let the request through */
@@ -100,12 +110,22 @@ public class AccessFilter extends OncePerRequestFilter {
         String client = request.getRemoteAddr();
         if (throttle.blocked(client)) return 429;
         String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith(BEARER) && monitors(request, path, header)) return 0;
         if (header != null && header.startsWith(BEARER) && credential.matches(header.substring(BEARER.length()))) {
             return credential.initialPassword().isPresent() && !neededToReplaceIt(request.getMethod(), path)
                     ? PASSWORD_MUST_CHANGE : 0;
         }
         if (header != null) throttle.failed(client);
         return HttpServletResponse.SC_UNAUTHORIZED;
+    }
+
+    private boolean monitors(HttpServletRequest request, String path, String header) throws IOException {
+        boolean readable = request.getMethod().equals("GET")
+                && (MONITORED.contains(path) || path.startsWith("/api/v1/runs/"));
+        boolean protectedPath = request.isSecure()
+                || Networks.isPrivate(InetAddress.getByName(request.getRemoteAddr()));
+        return readable && protectedPath && devices.verify(header.substring(BEARER.length()))
+                .filter(d -> d.scope() == DeviceRegistry.Scope.MONITOR).isPresent();
     }
 
     private static boolean neededToReplaceIt(String method, String path) {

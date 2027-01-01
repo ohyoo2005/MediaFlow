@@ -234,6 +234,12 @@ try:
     if "--ui" in sys.argv:
         import ui_test
         ui_test.run(APP, TOKEN)
+    # M12: a client that only has a pairing code gets a link and plays through it
+    code = json.loads(call("/api/v1/devices/pairing", "POST",
+                           body={"name": "example", "scope": "PLAY", "validity": "DAY"}))["code"]
+    said = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("client_example.py")), APP, code],
+                          capture_output=True, text=True, timeout=60)
+    assert said.returncode == 0 and "paired as example" in said.stdout, said.stdout + said.stderr
     change(grants=[])  # A6: revocation is immediate
     assert "//localhost:" not in call("/playlist.m3u"), call("/playlist.m3u")
     assert "+kitchen" in call("/api/v1/audit") and "-kitchen" in call("/api/v1/audit")

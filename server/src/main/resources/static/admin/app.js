@@ -1,7 +1,7 @@
 'use strict';
 // Names come from remote lists: everything is written with textContent, never as HTML.
 const $ = id => document.getElementById(id);
-const TABS = ['overview', 'grants', 'sources', 'channels', 'records', 'settings'];
+const TABS = ['overview', 'grants', 'sources', 'channels', 'devices', 'records', 'settings'];
 const FIELDS = {
   refreshHours: '刷新周期须为 1 到 168 小时', fetchProxy: '代理地址格式应为 http://主机:端口',
   domain: '域名须是公网域名', email: '邮箱格式不正确', challenge: '验证方式无效', dnsProvider: '请选择 DNS 服务商',
@@ -12,7 +12,9 @@ const ERRORS = [
   [/too simple/, '密码太简单，请换一个'], [/current password/, '当前密码不正确'], [/old password is still/, '保存失败，原密码仍然有效'],
   [/no channels were found/, '列表里没有找到频道'], [/larger than 5 MB/, '列表超过 5 MB'], [/could not be read: (.*)/, '读取列表失败：$1'],
   [/^(grants|sources|channels) \(at most (\d+)\)/, '最多 $2 条'], [/check is already running/, '已有一个检测在进行，请稍候'],
-  [/none of the chosen/, '所选频道不在列表里，请重新读取列表']
+  [/none of the chosen/, '所选频道不在列表里，请重新读取列表'],
+  [/device name has/, '设备名称须为 1 到 40 个字符'], [/at most \d+ devices/, '设备已达上限，请先吊销不用的设备'],
+  [/add a device before/, '请先添加一个可播放的设备，否则其他设备都会被挡在外面'], [/nothing changed/, '保存失败，原状态未改变']
 ];
 function translate(message) {
   const plain = message.replace(/^invalid /, '');
@@ -109,13 +111,14 @@ function pager(id, total, redraw) {
 }
 
 /**
- * cells: strings, or [text, kind] for a coloured label.
+ * cells: strings, or [text, kind] for a coloured label; actions: one or several row buttons.
  * On narrow screens each row becomes a card, labelled from data-label.
  */
 function table(id, headings, items, cells, empty, action) {
   const target = $(id);
   if (target.contains(document.activeElement)) return; // do not pull the button from under the keyboard
   const view = pager(id, items.length, () => table(id, headings, items, cells, empty, action));
+  const actions = [].concat(action || []);
   const matching = view.query ? items.filter(item => JSON.stringify(item).toLowerCase().includes(view.query)) : items;
   const pages = Math.max(1, Math.ceil(matching.length / PAGE));
   view.page = Math.min(Math.max(0, view.page), pages - 1);
@@ -125,7 +128,7 @@ function table(id, headings, items, cells, empty, action) {
   view.count.textContent = `第 ${view.page + 1} / ${pages} 页，共 ${matching.length} 条`;
   const head = document.createElement('thead');
   const headRow = head.insertRow();
-  headings.concat(action ? [''] : []).forEach(h => headRow.append(element('th', h)));
+  headings.concat(actions.length ? [''] : []).forEach(h => headRow.append(element('th', h)));
   const body = document.createElement('tbody');
   matching.slice(view.page * PAGE, (view.page + 1) * PAGE).forEach(item => {
     const tr = body.insertRow();
@@ -135,19 +138,21 @@ function table(id, headings, items, cells, empty, action) {
       const [text, kind] = Array.isArray(cell) ? cell : [cell, null];
       td.append(element('span', text, kind === null ? '' : 'badge ' + kind));
     });
-    if (action) {
-      const button = element('button', action.label, action.className);
-      button.type = 'button';
-      button.setAttribute('aria-label', `${action.label} ${action.name(item)}`);
-      button.addEventListener('click', () => { button.blur(); action.run(item, items.indexOf(item)); });
+    if (actions.length) {
       const td = tr.insertCell();
       td.className = 'row-action';
-      td.append(button);
+      for (const one of actions) {
+        const button = element('button', one.label, one.className);
+        button.type = 'button';
+        button.setAttribute('aria-label', `${one.label} ${one.name(item)}`);
+        button.addEventListener('click', () => { button.blur(); one.run(item, items.indexOf(item)); });
+        td.append(button);
+      }
     }
   });
   if (!matching.length) {
     const td = body.insertRow().insertCell();
-    td.colSpan = headings.length + (action ? 1 : 0);
+    td.colSpan = headings.length + (actions.length ? 1 : 0);
     td.className = 'empty';
     td.textContent = empty;
   }
@@ -273,10 +278,12 @@ function drawSettings(settings) {
 }
 
 async function monitor() {
-  const [status, restreams, unmatched, runs, audit, missing, sources, settings] = await Promise.all(
+  const [status, restreams, unmatched, runs, audit, missing, sources, settings, health, devices] = await Promise.all(
     [api('status'), api('restreams'), api('unmatched'), api('runs?limit=10'), api('audit?limit=20'),
-      api('missing'), api('sources/status'), api('settings')]);
+      api('missing'), api('sources/status'), api('settings'), api('health/report'), api('devices')]);
   drawStatus(status, missing, sources);
+  drawNotices(health.notices);
+  drawDevices(devices);
   drawHttps(settings.status);
   table('source-health', ['来源', '状态', '最近成功', '最近错误'], sources,
     s => [s.id, s.failures ? [`连续失败 ${s.failures} 次`, s.failures >= 3 ? 'bad' : 'warn'] : ['正常', 'good'],

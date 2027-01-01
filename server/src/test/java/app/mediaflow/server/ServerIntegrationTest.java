@@ -327,4 +327,60 @@ class ServerIntegrationTest {
         assertEquals(401, send("GET", "/api/v1/logs", null).statusCode());
         assertEquals(200, send("GET", "/api/v1/logs", ADMIN).statusCode());
     }
+
+    private HttpResponse<String> pair(String code) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/pair"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"" + code + "\"}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String field(String json, String name) {
+        return json.replaceAll("(?s).*?\"" + name + "\":\"([^\"]+)\".*", "$1");
+    }
+
+    @Test
+    void m12_aDeviceLinkGivesPlaybackAndNothingElse() throws Exception {
+        send("POST", "/api/v1/refresh", ADMIN);
+        var created = post("/api/v1/devices", "{\"name\":\"phone\",\"scope\":\"PLAY\",\"validity\":\"WEEK\"}");
+        assertEquals(200, created.statusCode(), created.body());
+        String ticket = field(created.body(), "token");
+        String link = "/sub/" + ticket;
+
+        String list = "";
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!list.contains("/live/") && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            list = send("GET", link + "/playlist.m3u", null).body();
+        }
+        // behind the link, on this server, and without the shared token or the source address
+        assertTrue(list.contains(link + "/live/"), list);
+        assertTrue(!list.contains(PLAYLIST) && !list.contains(":" + origin.getAddress().getPort()), list);
+        assertTrue(send("GET", link + "/player/playlist.m3u", null).body().contains(link + "/play/"));
+        var sync = send("GET", link + "/device.json", null);
+        assertEquals(200, sync.statusCode());
+        assertTrue(sync.body().contains("\"playlistVersion\""), sync.body());
+        assertEquals(404, send("GET", link + "/api/v1/config", null).statusCode());
+        assertEquals(401, send("GET", "/api/v1/status", ticket).statusCode());
+        assertEquals(401, send("GET", "/sub/0000.forged/playlist.m3u", null).statusCode());
+
+        String id = field(created.body(), "id");
+        assertEquals(204, send("DELETE", "/api/v1/devices/" + id, ADMIN).statusCode());
+        assertEquals(401, send("GET", link + "/playlist.m3u", null).statusCode());
+    }
+
+    @Test
+    void m12_aCodePairsOnceAndAMonitorOnlyReads() throws Exception {
+        var offer = post("/api/v1/devices/pairing",
+                "{\"name\":\"agent\",\"scope\":\"MONITOR\",\"validity\":\"DAY\"}");
+        assertEquals(200, offer.statusCode(), offer.body());
+        var paired = pair(field(offer.body(), "code"));
+        assertEquals(200, paired.statusCode(), paired.body());
+        assertEquals(400, pair(field(offer.body(), "code")).statusCode());
+        String token = field(paired.body(), "token");
+        assertEquals(200, send("GET", "/api/v1/status", token).statusCode());
+        assertEquals(200, send("GET", "/api/v1/health/report", token).statusCode());
+        assertEquals(401, send("GET", "/api/v1/config", token).statusCode());
+        assertTrue(send("GET", "/.well-known/mediaflow.json", null).body().contains("\"pairing\""));
+    }
 }
