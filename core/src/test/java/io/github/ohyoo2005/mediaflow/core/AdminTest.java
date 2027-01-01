@@ -164,7 +164,7 @@ class AdminTest {
         audit.record("a", "first", "x");
         audit.record("b", "second", "y\nfake\tline");
         var records = audit.recent(5);
-        assertEquals(List.of("second", "first"), records.stream().map(AuditLog.Record::action).toList());
+        assertEquals(List.of("second", "first"), records.stream().map(AuditLog.Change::action).toList());
     }
 
     @Test

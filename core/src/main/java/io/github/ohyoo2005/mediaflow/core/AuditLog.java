@@ -15,7 +15,7 @@ import java.util.List;
 /** Append-only record of administrative changes; the previous file is kept after rotation. */
 public final class AuditLog {
 
-    public record Record(Instant time, String actor, String action, String detail) {}
+    public record Change(Instant time, String actor, String action, String detail) {}
 
     private static final long ROTATE_AT = 1024 * 1024;
     private static final int FIELD_LIMIT = 2000;
@@ -42,8 +42,8 @@ public final class AuditLog {
     }
 
     /** Newest first. */
-    public synchronized List<Record> recent(int limit) {
-        var records = new ArrayList<Record>();
+    public synchronized List<Change> recent(int limit) {
+        var records = new ArrayList<Change>();
         boolean encrypted = false;
         for (Path path : List.of(previous(), file)) {
             if (!Files.isRegularFile(path)) continue;
@@ -56,7 +56,7 @@ public final class AuditLog {
                     var p = line.split("\t", -1);
                     if (p.length != 4) continue;
                     try {
-                        records.add(new Record(Instant.parse(p[0]), p[1], p[2], p[3]));
+                        records.add(new Change(Instant.parse(p[0]), p[1], p[2], p[3]));
                     } catch (DateTimeParseException ignored) {
                         // a damaged line is skipped
                     }
