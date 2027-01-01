@@ -114,6 +114,28 @@ paths:
         '200': {description: OK}
         '401': {description: missing or wrong token}
         '409': {description: not running as a desktop application}
+  /api/v1/system/token:
+    post:
+      summary: Replace the admin token; the old one stops working at once
+      responses:
+        '200': {description: the new token}
+        '409': {description: the token is fixed by the configuration file}
+  /api/v1/logs:
+    get:
+      summary: The recent application log, decrypted (desktop installations)
+      responses:
+        '200': {description: plain text}
+  /live/{channel}/index.m3u8:
+    get:
+      summary: A channel, switched between its lines by the server (q=smooth for a 480p transcode)
+      security: []
+      parameters:
+        - {name: channel, in: path, required: true, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string, enum: [smooth]}}
+      responses:
+        '200': {description: HLS playlist}
+        '302': {description: restream}
+        '502': {description: no line can be played}
   /api/v1/import/preview:
     post:
       summary: Show the channels and hosts of a list (by url, or uploaded content) without configuring anything

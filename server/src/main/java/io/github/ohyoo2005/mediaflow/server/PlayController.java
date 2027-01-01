@@ -1,19 +1,21 @@
 package io.github.ohyoo2005.mediaflow.server;
 
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.LivePlayback;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.PlaybackProxy;
 import io.github.ohyoo2005.mediaflow.core.Playlists;
-import io.github.ohyoo2005.mediaflow.core.Restreamer;
+import io.github.ohyoo2005.mediaflow.core.Relay;
 import io.github.ohyoo2005.mediaflow.core.SafeFetcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.FilterOutputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.nio.file.Files;
-import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -23,6 +25,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Playback: the built-in player's list, the same-origin proxy and the restreams. */
@@ -31,27 +34,26 @@ class PlayController {
 
     private static final Pattern SEGMENT = Pattern.compile("index(\\d{1,12})\\.ts");
     private static final String HLS = "application/vnd.apple.mpegurl";
+    private static final String SMOOTH = "smooth";
 
     private final IptvEngine engine;
     private final StreamKeys keys;
-    private final Restreamer restreamer;
+    private final LivePlayback live;
     private final PlaybackProxy proxy;
-    private final SafeFetcher fetcher;
+    private final Relay reader;
     private final LogoLibrary logos;
     private final Jobs jobs;
-    private final PrimaryConnector primary;
-    private final Map<String, InputStream> relays = new ConcurrentHashMap<>();
+    private final Map<String, OutputStream> relays = new ConcurrentHashMap<>();
 
-    PlayController(IptvEngine engine, StreamKeys keys, Restreamer restreamer, PlaybackProxy proxy,
-                   SafeFetcher fetcher, LogoLibrary logos, Jobs jobs, PrimaryConnector primary) {
+    PlayController(IptvEngine engine, StreamKeys keys, LivePlayback live, PlaybackProxy proxy,
+                   SafeFetcher fetcher, LogoLibrary logos, Jobs jobs) {
         this.engine = engine;
         this.keys = keys;
-        this.restreamer = restreamer;
+        this.live = live;
         this.proxy = proxy;
-        this.fetcher = fetcher;
+        this.reader = new Relay(fetcher, Duration.ofSeconds(20));
         this.logos = logos;
         this.jobs = jobs;
-        this.primary = primary;
     }
 
     /** Every address is on this server, so the page needs no permission to reach anywhere else. */
@@ -63,15 +65,29 @@ class PlayController {
                         : engine.sourceLogo(s.channelId()).orElse(null));
     }
 
+    /** One line of a channel; the built-in player does its own switching between them. */
     @GetMapping("/play/{key}/index.m3u8")
-    ResponseEntity<byte[]> play(@PathVariable String key) throws IOException, InterruptedException {
+    ResponseEntity<byte[]> play(@PathVariable String key, @RequestParam(required = false) String q)
+            throws IOException, InterruptedException {
         var stream = keys.find(key);
         if (stream.isEmpty()) return ResponseEntity.notFound().build();
-        if (!Restreamer.handles(stream.get().url())) {
-            var hls = proxy.open(stream.get().url());
-            if (hls.isPresent()) return media(hls.get());
-        }
-        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create("/hls/" + key + "/index.m3u8")).build();
+        return answer(live.line(stream.get(), SMOOTH.equals(q)));
+    }
+
+    /** A whole channel for television apps: the server picks the line and switches when one fails. */
+    @GetMapping("/live/{channel}/index.m3u8")
+    ResponseEntity<byte[]> channel(@PathVariable String channel, @RequestParam(required = false) String q)
+            throws IOException, InterruptedException {
+        var lines = engine.streams().stream().filter(s -> s.channelId().equals(channel)).toList();
+        if (lines.isEmpty()) return ResponseEntity.notFound().build();
+        return answer(live.channel(lines, SMOOTH.equals(q)));
+    }
+
+    private ResponseEntity<byte[]> answer(LivePlayback.Answer answer) {
+        if (answer.media() != null) return media(answer.media());
+        // the key is one the server derived, never text taken from the request
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .location(URI.create("/hls/" + answer.restream() + "/index.m3u8")).build();
     }
 
     @GetMapping("/play/r/{token}")
@@ -88,47 +104,57 @@ class PlayController {
     @GetMapping("/hls/{key}/{file}")
     ResponseEntity<FileSystemResource> hls(@PathVariable String key, @PathVariable String file)
             throws IOException, InterruptedException {
-        var stream = keys.find(key);
+        var stream = keys.find(plain(key));
         var segment = SEGMENT.matcher(file);
         boolean playlist = file.equals("index.m3u8");
         if (stream.isEmpty() || !(playlist || segment.matches())) {
             return ResponseEntity.notFound().build();
         }
         // nothing from the request reaches the file system: both names are rebuilt on the server
-        var directory = restream(stream.get());
+        var directory = live.segments(stream.get(), key.endsWith(LivePlayback.SMOOTH));
         if (directory == null) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
-        var path = directory.resolve(playlist ? "index.m3u8" : "index" + Long.parseLong(segment.group(1)) + ".ts");
-        for (int i = 0; i < 100 && !Files.exists(path); i++) Thread.sleep(100);
+        var path = directory.resolve("index.m3u8");
+        if (!playlist) {
+            try {
+                path = directory.resolve("index" + Long.parseLong(segment.group(1)) + ".ts");
+            } catch (NumberFormatException e) {
+                return ResponseEntity.notFound().build();
+            }
+        }
+        for (int i = 0; i < 100 && Files.notExists(path); i++) Thread.sleep(100);
         if (!Files.exists(path)) return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         return ResponseEntity.ok().header("Content-Type", playlist ? HLS : "video/mp2t")
                 .header("Cache-Control", "no-cache").body(new FileSystemResource(path));
     }
 
-    private Path restream(IptvEngine.Stream stream) throws IOException {
-        String key = keys.of(stream);
-        return Restreamer.handles(stream.url()) ? restreamer.open(key, stream.url())
-                : restreamer.openRelay(key, stream.url(),
-                        "http://127.0.0.1:" + primary.get().getLocalPort() + "/relay/" + key);
+    private static String plain(String key) {
+        return key.endsWith(LivePlayback.SMOOTH)
+                ? key.substring(0, key.length() - LivePlayback.SMOOTH.length()) : key;
     }
 
     /** What FFmpeg reads an HTTP stream from. Only this machine may ask. */
     @GetMapping("/relay/{key}")
     void relay(@PathVariable String key, HttpServletRequest request, HttpServletResponse response)
             throws IOException, InterruptedException {
-        var stream = keys.find(key);
+        var stream = keys.find(plain(key));
         if (stream.isEmpty() || !InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()) {
             response.sendError(HttpServletResponse.SC_NOT_FOUND);
             return;
         }
-        var upstream = fetcher.open(stream.get().url());
-        var previous = relays.put(key, upstream);
-        // one connection per channel: a stalled one must not stay behind its replacement
-        if (previous != null) previous.close();
-        try (upstream) {
-            response.setContentType("application/octet-stream");
-            upstream.transferTo(response.getOutputStream());
+        response.setContentType("application/octet-stream");
+        // one connection per channel: a replaced one fails on its next write and ends
+        var out = new FilterOutputStream(response.getOutputStream()) {
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws IOException {
+                if (relays.get(key) != this) throw new IOException("replaced");
+                out.write(bytes, offset, length);
+            }
+        };
+        relays.put(key, out);
+        try {
+            reader.copy(stream.get().url(), out);
         } finally {
-            relays.remove(key, upstream);
+            relays.remove(key, out);
         }
     }
 

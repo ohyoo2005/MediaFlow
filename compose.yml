@@ -8,6 +8,10 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # console output is not encrypted: keep it small
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
     volumes:
       - ./config:/app/config:ro
       - mediaflow-data:/app/data

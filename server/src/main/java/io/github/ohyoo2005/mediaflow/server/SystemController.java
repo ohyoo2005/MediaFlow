@@ -1,14 +1,19 @@
 package io.github.ohyoo2005.mediaflow.server;
 
+import io.github.ohyoo2005.mediaflow.core.AuditLog;
 import io.github.ohyoo2005.mediaflow.core.Autostart;
 import io.github.ohyoo2005.mediaflow.core.Desktop;
 import io.github.ohyoo2005.mediaflow.core.Importer;
+import io.github.ohyoo2005.mediaflow.core.LogCipher;
 import io.github.ohyoo2005.mediaflow.core.SafeFetcher;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -28,7 +33,8 @@ import org.springframework.web.server.ResponseStatusException;
 class SystemController {
 
     /** @param autostart null where this is not a desktop application */
-    record View(boolean needsSetup, Boolean autostart, String player, List<String> playlists) {}
+    record View(boolean needsSetup, Boolean autostart, String player, List<String> playlists,
+                boolean tokenReplaceable, boolean logs) {}
 
     record AutostartChange(boolean enabled) {}
 
@@ -44,8 +50,13 @@ class SystemController {
     private final Autostart autostart;
     private final PrimaryConnector primary;
 
+    private final AuditLog audit;
+    private final LogCipher cipher;
+
     SystemController(IptvController iptv, MediaFlowProperties properties, AdminToken token, StreamKeys keys,
-                     Autostart autostart, PrimaryConnector primary) {
+                     Autostart autostart, PrimaryConnector primary, AuditLog audit, LogCipher cipher) {
+        this.audit = audit;
+        this.cipher = cipher;
         this.iptv = iptv;
         this.properties = properties;
         this.token = token;
@@ -61,7 +72,7 @@ class SystemController {
     @GetMapping("/api/v1/system")
     View get() throws SocketException {
         return new View(iptv.empty(), desktop() ? autostart.enabled() : null, "/player/index.html" + keys.tokenQuery(),
-                playlists());
+                playlists(), token.replaceable(), Files.isRegularFile(logFile()));
     }
 
     /** The addresses other devices in the home can use. */
@@ -80,6 +91,29 @@ class SystemController {
             }
         }
         return found;
+    }
+
+    /** For a token that may have leaked. */
+    @PostMapping("/api/v1/system/token")
+    ResponseEntity<Map<String, String>> replaceToken(HttpServletRequest request) throws IOException {
+        requireToken();
+        if (!token.replaceable()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "the token is set in the configuration file; change it there"));
+        }
+        audit.record(request.getRemoteAddr(), "token.replace", "");
+        return ResponseEntity.ok(Map.of("token", token.replace()));
+    }
+
+    private Path logFile() {
+        return properties.dataDirectory().resolve(EncryptedLog.FILE);
+    }
+
+    /** The recent application log, readable again for whoever holds the admin token. */
+    @GetMapping(value = "/api/v1/logs", produces = "text/plain;charset=UTF-8")
+    String logs() throws IOException {
+        requireToken();
+        return EncryptedLog.read(properties.dataDirectory(), cipher, 2000);
     }
 
     @PutMapping("/api/v1/system/autostart")

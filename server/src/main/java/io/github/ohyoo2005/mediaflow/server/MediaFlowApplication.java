@@ -11,6 +11,9 @@ import io.github.ohyoo2005.mediaflow.core.DataDirectoryLock;
 import io.github.ohyoo2005.mediaflow.core.Desktop;
 import io.github.ohyoo2005.mediaflow.core.GuideStore;
 import io.github.ohyoo2005.mediaflow.core.IptvEngine;
+import io.github.ohyoo2005.mediaflow.core.LogCipher;
+import io.github.ohyoo2005.mediaflow.core.LivePlayback;
+import io.github.ohyoo2005.mediaflow.core.LineHealth;
 import io.github.ohyoo2005.mediaflow.core.LogoLibrary;
 import io.github.ohyoo2005.mediaflow.core.ManagedConfigStore;
 import io.github.ohyoo2005.mediaflow.core.PlaybackProxy;
@@ -32,6 +35,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
@@ -40,7 +44,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class MediaFlowApplication {
 
     public static void main(String[] args) {
-        if (Launcher.desktop(args)) Launcher.run(args);
+        if (List.of(args).contains("--export-log") || Launcher.desktop(args)) Launcher.run(args);
         else SpringApplication.run(MediaFlowApplication.class, args);
     }
 
@@ -51,8 +55,26 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    PlaybackProxy playbackProxy(SafeFetcher fetcher) {
-        return new PlaybackProxy(fetcher, "/play/r/", 20_000);
+    PlaybackProxy playbackProxy(SafeFetcher fetcher, LineHealth health) {
+        return new PlaybackProxy(fetcher, "/play/r/", 20_000, health);
+    }
+
+    @Bean
+    LineHealth lineHealth(Clock clock) {
+        return new LineHealth(clock);
+    }
+
+    @Bean
+    LivePlayback livePlayback(PlaybackProxy proxy, Restreamer restreamer, LineHealth health, StreamKeys keys,
+                              PrimaryConnector primary) {
+        return new LivePlayback(proxy, restreamer, health, keys::of,
+                key -> "http://127.0.0.1:" + primary.get().getLocalPort() + "/relay/" + key);
+    }
+
+    @Bean
+    @DependsOn("dataDirectoryLock")
+    LogCipher logCipher(MediaFlowProperties p) throws IOException {
+        return new LogCipher(p.dataDirectory().resolve("log.key"));
     }
 
     @Bean
@@ -83,7 +105,8 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    RuntimeSettings runtimeSettings(DataDirectoryLock lock, MediaFlowProperties p) {
+    @DependsOn("dataDirectoryLock")
+    RuntimeSettings runtimeSettings(MediaFlowProperties p) {
         return new RuntimeSettings(p.dataDirectory().resolve("settings.properties"));
     }
 
@@ -125,13 +148,15 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    AuditLog auditLog(DataDirectoryLock lock, MediaFlowProperties p, Clock clock) {
-        return new AuditLog(p.dataDirectory().resolve("audit.log"), clock);
+    @DependsOn("dataDirectoryLock")
+    AuditLog auditLog(MediaFlowProperties p, Clock clock, LogCipher cipher) {
+        return new AuditLog(p.dataDirectory().resolve("audit.log"), clock, cipher);
     }
 
     /** Applies what was added through the API before the engine reads its snapshot. */
     @Bean
-    ConfigService configService(DataDirectoryLock lock, MediaFlowProperties p, ConfigService.Base base,
+    @DependsOn("dataDirectoryLock")
+    ConfigService configService(MediaFlowProperties p, ConfigService.Base base,
                                 AuditLog audit, AuthorizationPolicy policy, ChannelCatalog catalog) {
         return new ConfigService(base, new ManagedConfigStore(p.dataDirectory().resolve("managed.tsv")),
                 audit, policy, catalog);
@@ -143,7 +168,8 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    IptvEngine engine(DataDirectoryLock lock, AuthorizationPolicy policy, SafeFetcher fetcher, ChannelCatalog catalog,
+    @DependsOn("dataDirectoryLock")
+    IptvEngine engine(AuthorizationPolicy policy, SafeFetcher fetcher, ChannelCatalog catalog,
                       MediaFlowProperties p, Clock clock, ConfigService config, ConfigService.Base base,
                       Restreamer restreamer, SourceFetcher sources) throws IOException {
         var settings = new IptvEngine.Settings(p.streamsPerChannel(), p.concurrency(), p.perHost(),
@@ -162,17 +188,20 @@ public class MediaFlowApplication {
     }
 
     @Bean
-    GuideStore guideStore(DataDirectoryLock lock, MediaFlowProperties p) {
+    @DependsOn("dataDirectoryLock")
+    GuideStore guideStore(MediaFlowProperties p) {
         return new GuideStore(p.dataDirectory().resolve("epg.xml"));
     }
 
     @Bean
-    RunStore runStore(DataDirectoryLock lock, MediaFlowProperties p, Clock clock) {
+    @DependsOn("dataDirectoryLock")
+    RunStore runStore(MediaFlowProperties p, Clock clock) {
         return new RunStore(p.dataDirectory().resolve("history.db"), clock);
     }
 
     @Bean(destroyMethod = "close")
-    Restreamer restreamer(DataDirectoryLock lock, SafeFetcher fetcher, MediaFlowProperties p, Clock clock) {
+    @DependsOn("dataDirectoryLock")
+    Restreamer restreamer(SafeFetcher fetcher, MediaFlowProperties p, Clock clock) {
         // the lock comes first: starting removes left-over segments, which must not be a running instance's
         var options = new Restreamer.Options(p.restreamVideo(), p.restreamMaxHeight(),
                 Restreamer.Options.defaults().stallTimeout());

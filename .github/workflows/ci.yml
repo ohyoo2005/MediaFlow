@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '25'
@@ -25,11 +25,11 @@ jobs:
         run: sh build/lint-web.sh
       - name: Build, test, check coverage, dead and duplicated code
         run: mvn -B -ntp verify
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: jar
           path: server/target/mediaflow.jar
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: reports
@@ -47,16 +47,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: jar
           path: dist
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.os == 'Linux'
         with:
           python-version: '3.13'
@@ -81,12 +81,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: jar
           path: dist
@@ -102,7 +102,7 @@ jobs:
             *) 7z x -ounpacked out/*.zip > /dev/null; app=unpacked/MediaFlow/MediaFlow.exe ;;
           esac
           python ci/smoke_jar.py "$app" --app
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-${{ runner.os }}
           path: out
@@ -113,7 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build image
         run: docker build -t mediaflow:ci .
       - name: Smoke test
@@ -150,7 +150,10 @@ jobs:
         run: |
           # the runner has its own process on 127.0.0.2:443, so publish on 127.0.0.1 only
           printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > "$RUNNER_TEMP/ports.yml"
-          export COMPOSE_FILE="compose.yml:compose.tls.yml:$RUNNER_TEMP/ports.yml"
+          export COMPOSE_FILE="compose.yml:compose.tls.yml:compose.cloud.yml:$RUNNER_TEMP/ports.yml"
+          # the public-server set-up refuses to start without its two tokens
+          if docker compose config -q; then exit 1; fi
+          export MEDIAFLOW_ADMIN_TOKEN=ci-admin-token-000001 MEDIAFLOW_PLAYLIST_TOKEN=ci-playlist-token-01
           docker compose up -d --no-build
           for i in $(seq 1 45); do
             curl -fsSk https://localhost/actuator/health && break
@@ -159,12 +162,16 @@ jobs:
           curl -fsSk https://localhost/actuator/health | grep UP
           curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/admin/ | grep '^308 https://'
           curl -skD - -o /dev/null https://localhost/admin/index.html | grep -i '^strict-transport-security'
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/playlist.m3u)" = 401
+          curl -fsSk "https://localhost/playlist.m3u?token=$MEDIAFLOW_PLAYLIST_TOKEN" | grep '^#EXTM3U'
           # the application itself must not be reachable past the proxy
-          ! curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health
+          if curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health; then exit 1; fi
       - name: Show logs
         if: failure()
         env:
           MEDIAFLOW_DOMAIN: localhost
+          MEDIAFLOW_ADMIN_TOKEN: ci-admin-token-000001
+          MEDIAFLOW_PLAYLIST_TOKEN: ci-playlist-token-01
         run: |
           docker logs mf || true
           docker compose -f compose.yml -f compose.tls.yml logs

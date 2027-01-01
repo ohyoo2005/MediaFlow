@@ -78,7 +78,7 @@ public class ConfigController {
     }
 
     @GetMapping("/api/v1/audit")
-    ResponseEntity<List<AuditLog.Record>> audit(@RequestParam(defaultValue = "50") int limit) {
+    ResponseEntity<List<AuditLog.Change>> audit(@RequestParam(defaultValue = "50") int limit) {
         requireToken();
         if (limit < 1 || limit > 200) return ResponseEntity.badRequest().build();
         return ResponseEntity.ok(audit.recent(limit));
