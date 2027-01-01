@@ -22,7 +22,7 @@ class ImporterTest {
                 #EXTINF:-1,Secret
                 http://user:pw@live.example.org/x
                 """);
-        assertEquals(List.of(new Importer.Channel("News", "One", 2), new Importer.Channel("Home", "Door", 1)),
+        assertEquals(List.of(new Importer.Channel("News", "One", 2, List.of("live.example.org")), new Importer.Channel("Home", "Door", 1, List.of("192.168.1.20"))),
                 preview.channels());
         assertEquals(List.of(new Importer.Host("live.example.org", 2, false),
                 new Importer.Host("192.168.1.20", 1, true)), preview.hosts());
@@ -33,7 +33,8 @@ class ImporterTest {
     void w1_everyPreviewedChannelCanBeSavedAsItIs() {
         var preview = Importer.preview("CCTV-1,https://h.example/1\nCCTV1,https://h.example/2\n"
                 + "x".repeat(129) + ",https://h.example/3\n" + "g".repeat(129) + ",#genre#\nTwo,https://h.example/4\n");
-        assertEquals(List.of(new Importer.Channel("未分组", "CCTV-1", 2), new Importer.Channel("未分组", "Two", 1)),
+        assertEquals(List.of(new Importer.Channel("未分组", "CCTV-1", 2, List.of("h.example")),
+                        new Importer.Channel("未分组", "Two", 1, List.of("h.example"))),
                 preview.channels());
         new ManagedConfig(0, List.of(), List.of(), preview.channels().stream()
                 .map(c -> new ManagedConfig.Channel(c.group(), c.name(), List.of())).toList()).validate();
@@ -42,7 +43,7 @@ class ImporterTest {
     @Test
     void textListsUseTheGenreLines() {
         var preview = Importer.preview("新闻,#genre#\nOne,https://live.example.org/1\n");
-        assertEquals(List.of(new Importer.Channel("新闻", "One", 1)), preview.channels());
+        assertEquals(List.of(new Importer.Channel("新闻", "One", 1, List.of("live.example.org"))), preview.channels());
     }
 
     @Test

@@ -62,6 +62,9 @@ def settings_are_validated_and_kept(page):
     expect(page.locator("#settings [name=refreshHours]")).to_have_value("12")
 
 
+CHOSEN = "browser-password-1"
+
+
 def first_run(base, token, listing):
     """The guide a new installation shows: a list, what may be played, done."""
     with sync_playwright() as playwright:
@@ -71,21 +74,31 @@ def first_run(base, token, listing):
         page.on("pageerror", lambda error: problems.append(str(error)))
         page.on("console", lambda m: "Content Security Policy" in m.text and problems.append(m.text))
         page.goto(base + "/admin/index.html#token=" + token)
+        # the initial password only serves to set one's own
+        expect(page.locator("#password-page")).to_be_visible()
+        no_sideways_scroll(page, "first password")
+        page.fill("#first-password [name=password]", CHOSEN)
+        page.fill("#first-password [name=again]", CHOSEN + "x")
+        page.click("#first-password [type=submit]")
+        expect(page.locator("#message")).to_contain_text("不一致")
+        page.fill("#first-password [name=again]", CHOSEN)
+        page.click("#first-password [type=submit]")
         expect(page.locator("#wizard")).to_be_visible()
         no_sideways_scroll(page, "wizard step 1")
         page.fill("#step-1 [name=url]", listing)
-        page.locator("#step-1 [name=lan]").check()
         page.click("#step-1 [type=submit]")
         expect(page.locator("#step-2")).to_be_visible()
         no_sideways_scroll(page, "wizard step 2")
-        # nothing is allowed until the owner says so
-        page.fill("#step-2 [name=basis]", "browser test")
-        page.click("#step-2 [type=submit]")
-        expect(page.locator("#message")).to_contain_text("勾选")
-        page.click("#allow-all")
+        page.fill("#basis", "browser test")
+        # the list address is the only host here, named by the owner, so the check may start at once
         page.click("#step-2 [type=submit]")
         expect(page.locator("#step-3")).to_be_visible()
+        expect(page.locator("#check-summary")).to_contain_text("可访问 1 个", timeout=30_000)
+        expect(page.locator("#results input").first).to_be_checked()
         no_sideways_scroll(page, "wizard step 3")
+        page.click("#add")
+        expect(page.locator("#step-4")).to_be_visible()
+        no_sideways_scroll(page, "wizard step 4")
 
         with page.context.expect_page() as opened:
             page.click("#done-player")
@@ -125,7 +138,7 @@ def run(base, token):
 
         page.fill("#token", "wrong-token-000000")
         page.click("#login [type=submit]")
-        expect(page.locator("#message")).to_contain_text("令牌")
+        expect(page.locator("#message")).to_contain_text("密码")
         expect(page.locator("#app")).to_be_hidden()
 
         page.fill("#token", token)

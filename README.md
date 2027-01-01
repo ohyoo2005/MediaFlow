@@ -29,12 +29,18 @@ java -jar mediaflow.jar
 ### Docker
 ```bash
 docker compose up -d --build
-docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成的管理令牌
+docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成的初始密码
 ```
-打开 `http://<地址>:8080/admin/`，输入令牌，按向导设置。配置文件 `config/mediaflow.yml` 可选。
+打开 `http://<地址>:8080/admin/`，输入初始密码，按提示改成自己的密码，再按向导设置。配置文件 `config/mediaflow.yml` 可选。
 
 ### 云服务器
 见 [在阿里云上部署](docs/DEPLOY-ALIYUN.md)。
+
+## 首次设置
+1. **设置管理密码**：自动生成的初始密码只能用来设置你自己的密码。忘记时用托盘菜单“重置管理密码”。
+2. **选列表**：填地址、传文件，或点“使用推荐列表”（社区维护的 [Free-TV/IPTV](https://github.com/Free-TV/IPTV)，本项目不打包它的数据，也无法核实授权）。
+3. **确认授权**：大列表先选分组，再勾选你有权播放的主机。
+4. **检测挑选**：逐个频道测试本机能否访问，勾选要保留的。之后可在“来源”页的“导入列表并检测”里重复。
 
 ## 在电视和手机上看
 在播放软件里填向导最后给出的地址，加上 `mode=auto`：`http://<电脑地址>:8080/playlist.m3u?mode=auto`。
@@ -52,7 +58,7 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 | 路径 | 鉴权 |
 |---|---|
 | `/player/` | 页面公开；频道列表同播放列表 |
-| `GET /api/v1/system`、`PUT /api/v1/system/autostart`、`POST /api/v1/import/preview` | 同管理接口 |
+| `GET /api/v1/system`、`PUT /api/v1/system/autostart`、`POST /api/v1/system/password`、`/api/v1/import/preview`、`/api/v1/import/check` | 同管理接口 |
 | `GET /playlist.m3u`、`/playlist.txt`、`/epg.xml` | 配置了 `playlist-token` 时需 `?token=` |
 | `GET /epg.xml.gz`、`/logos/{频道id}` | 同播放列表；`/playlist.*?ip=4` 或 `6` 按地址族过滤 |
 | `GET /api/v1/unmatched` | 同管理接口 |

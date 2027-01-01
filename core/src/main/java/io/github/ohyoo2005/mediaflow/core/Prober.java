@@ -15,9 +15,14 @@ import java.util.regex.Pattern;
  */
 public final class Prober {
 
+    /** @param refused the host the owner would have to authorize for this stream, else null */
     public record Measurement(boolean ok, String reason, double kilobytesPerSecond, long delayMillis, int height,
-                              String codec) {
-        static Measurement fail(String reason) { return new Measurement(false, reason, 0, -1, 0, ""); }
+                              String codec, String refused) {
+        static Measurement fail(String reason) { return fail(reason, null); }
+
+        static Measurement fail(String reason, String refused) {
+            return new Measurement(false, reason, 0, -1, 0, "", refused);
+        }
     }
 
     private static final Pattern HEIGHT = Pattern.compile("(?m)^height=(\\d{1,5})\\s*$");
@@ -60,7 +65,9 @@ public final class Prober {
             }
             return probeHls(first);
         } catch (SafeFetcher.Denied e) {
-            return Measurement.fail(e.getMessage());
+            // only a missing or lapsed grant is something the owner can change by authorizing the host
+            boolean grantable = "no_grant".equals(e.getMessage()) || "grant_expired".equals(e.getMessage());
+            return Measurement.fail(e.getMessage(), grantable ? e.host() : null);
         } catch (IOException | IllegalArgumentException e) {
             return Measurement.fail("unreachable");
         }
@@ -147,7 +154,7 @@ public final class Prober {
         double kbps = result.body().length / 1024.0 / (result.millisTotal() / 1000.0);
         var media = inspect(result.body());
         int height = media.height() > 0 ? media.height() : declaredHeight;
-        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height, media.codec());
+        return new Measurement(true, "ok", kbps, result.millisToHeaders(), height, media.codec(), null);
     }
 
     /**
@@ -223,7 +230,7 @@ public final class Prober {
                     : Media.UNKNOWN;
             if (media.height() == 0) return Measurement.fail("unreachable");
             return new Measurement(true, "ok", 0, (System.nanoTime() - started) / 1_000_000,
-                    media.height(), media.codec());
+                    media.height(), media.codec(), null);
         } finally {
             process.destroyForcibly();
         }

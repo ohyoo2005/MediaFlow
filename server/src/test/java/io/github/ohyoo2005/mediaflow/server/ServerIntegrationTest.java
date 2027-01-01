@@ -259,11 +259,33 @@ class ServerIntegrationTest {
         assertEquals(200, preview.statusCode(), preview.body());
         assertTrue(preview.body().contains("\"import:") && preview.body().contains("live.example.org"), preview.body());
         assertEquals(400, post("/api/v1/import/preview", "{\"content\":\"nothing here\",\"lan\":false}").statusCode());
-        assertEquals(400, post("/api/v1/import/preview",
+        // an address in the home is recognised as such and tried; the metadata service of a cloud never is
+        assertEquals(502, post("/api/v1/import/preview",
                 "{\"url\":\"http://127.0.0.1:1/x\",\"lan\":false}").statusCode());
+        assertEquals(400, post("/api/v1/import/preview",
+                "{\"url\":\"http://169.254.169.254/latest\",\"lan\":true}").statusCode());
         assertTrue(send("GET", "/api/v1/system", ADMIN).body().contains("\"needsSetup\":false"));
         var autostart = put("/api/v1/system/autostart", "{\"enabled\":true}");
         assertEquals(409, autostart.statusCode());
+    }
+
+    @Test
+    void m11_aListIsCheckedBeforeItIsAdded() throws Exception {
+        String line = "Demo,http://127.0.0.1:" + origin.getAddress().getPort() + "/live.ts\\n";
+        var preview = post("/api/v1/import/preview", "{\"content\":\"" + line + "\",\"lan\":false}");
+        String location = preview.body().replaceAll(".*\"location\":\"([^\"]+)\".*", "$1");
+        assertEquals(400, post("/api/v1/import/check", "{\"location\":\"" + location + "\"}").statusCode());
+        var started = post("/api/v1/import/check", "{\"location\":\"" + location
+                + "\",\"hosts\":[{\"host\":\"127.0.0.1\",\"lan\":true}],\"basis\":\"test\"}");
+        assertEquals(202, started.statusCode(), started.body());
+        String progress = "";
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!progress.contains("\"running\":false") && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            progress = send("GET", "/api/v1/import/check", ADMIN).body();
+        }
+        assertTrue(progress.contains("\"ok\":true"), progress);
+        assertEquals(200, send("DELETE", "/api/v1/import/check", ADMIN).statusCode());
     }
 
     @Test
@@ -299,8 +321,9 @@ class ServerIntegrationTest {
 
     @Test
     void m10_theAuditTrailIsSealedAndAConfiguredTokenCannotBeReplaced() throws Exception {
-        assertEquals(401, send("POST", "/api/v1/system/token", null).statusCode());
-        assertEquals(409, send("POST", "/api/v1/system/token", ADMIN).statusCode());
+        assertEquals(401, send("POST", "/api/v1/system/password", null).statusCode());
+        assertEquals(409, post("/api/v1/system/password",
+                "{\"current\":\"" + ADMIN + "\",\"password\":\"another-password-1\"}").statusCode());
         assertEquals(401, send("GET", "/api/v1/logs", null).statusCode());
         assertEquals(200, send("GET", "/api/v1/logs", ADMIN).statusCode());
     }
