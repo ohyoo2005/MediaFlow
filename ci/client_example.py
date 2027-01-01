@@ -6,18 +6,22 @@ Keep the token in the platform's secure storage; never log it or the addresses t
 import json, sys, time, urllib.error, urllib.request
 
 
+def send(url, data, headers):
+    try:
+        call = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(call, timeout=10) as response:
+            return response.status, response.headers, response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, ""
+
+
 def request(url, data=None, headers=None):
     """Honours Retry-After once; every other failure is the caller's to handle."""
-    for attempt in (1, 2):
-        try:
-            call = urllib.request.Request(url, data=data, headers=headers or {})
-            with urllib.request.urlopen(call, timeout=10) as response:
-                return response.status, response.headers, response.read().decode()
-        except urllib.error.HTTPError as error:
-            if error.code == 429 and attempt == 1:
-                time.sleep(int(error.headers.get("Retry-After", "60")))
-                continue
-            return error.code, error.headers, ""
+    status, answered, body = send(url, data, headers or {})
+    if status == 429:
+        time.sleep(int(answered.get("Retry-After", "60")))
+        status, answered, body = send(url, data, headers or {})
+    return status, answered, body
 
 
 def pair(server, code):
