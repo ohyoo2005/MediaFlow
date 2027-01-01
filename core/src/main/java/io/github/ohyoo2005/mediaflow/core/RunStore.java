@@ -95,26 +95,47 @@ public final class RunStore {
         return healthy;
     }
 
-    private interface Action<T> {
-        T apply(Connection connection) throws SQLException;
+    // reading and writing have their own types, so that what only reads can be seen to change nothing
+    private interface Reading<T> {
+        T from(Connection connection) throws SQLException;
     }
 
-    private <T> T attempt(T fallback, Action<T> action) {
+    private interface Writing<T> {
+        T to(Connection connection) throws SQLException;
+    }
+
+    private <T> T read(T fallback, Reading<T> reading) {
         if (!usable) return fallback;
         try (var connection = connect()) {
-            T result = action.apply(connection);
-            healthy = true;
-            return result;
+            return worked(reading.from(connection));
         } catch (SQLException e) {
-            healthy = false;
-            LOG.log(System.Logger.Level.WARNING, "run history operation failed: " + e.getMessage());
-            return fallback;
+            return broken(fallback, e);
         }
+    }
+
+    private <T> T write(T fallback, Writing<T> writing) {
+        if (!usable) return fallback;
+        try (var connection = connect()) {
+            return worked(writing.to(connection));
+        } catch (SQLException e) {
+            return broken(fallback, e);
+        }
+    }
+
+    private <T> T worked(T result) {
+        healthy = true;
+        return result;
+    }
+
+    private <T> T broken(T fallback, SQLException e) {
+        healthy = false;
+        LOG.log(System.Logger.Level.WARNING, "run history operation failed: " + e.getMessage());
+        return fallback;
     }
 
     /** @return the new id, or 0 when history is unavailable */
     public long start(String trigger) {
-        return attempt(0L, connection -> {
+        return write(0L, connection -> {
             try (var insert = connection.prepareStatement(
                     "INSERT INTO runs (trigger_name, status, started_at) VALUES (?, 'RUNNING', ?) RETURNING id")) {
                 insert.setString(1, trigger);
@@ -134,7 +155,7 @@ public final class RunStore {
 
     public void finish(long id, Status status, int candidates, int published, String detail) {
         if (id == 0) return;
-        attempt(0, connection -> {
+        write(0, connection -> {
             try (var update = connection.prepareStatement("UPDATE runs SET status = ?, finished_at = ?, "
                     + "candidates = ?, published = ?, detail = ? WHERE id = ?")) {
                 update.setString(1, status.name());
@@ -149,7 +170,7 @@ public final class RunStore {
     }
 
     public List<Run> recent(int limit) {
-        return attempt(List.of(), connection -> {
+        return read(List.of(), connection -> {
             try (var select = connection.prepareStatement("SELECT * FROM runs ORDER BY id DESC LIMIT ?")) {
                 select.setInt(1, Math.min(limit, RETAINED));
                 try (var rows = select.executeQuery()) {
@@ -162,7 +183,7 @@ public final class RunStore {
     }
 
     public Optional<Run> find(long id) {
-        return attempt(Optional.empty(), connection -> {
+        return read(Optional.empty(), connection -> {
             try (var select = connection.prepareStatement("SELECT * FROM runs WHERE id = ?")) {
                 select.setLong(1, id);
                 try (var rows = select.executeQuery()) {
