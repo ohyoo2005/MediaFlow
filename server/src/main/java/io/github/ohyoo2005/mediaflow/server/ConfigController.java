@@ -1,5 +1,6 @@
 package io.github.ohyoo2005.mediaflow.server;
 
+import io.github.ohyoo2005.mediaflow.core.AdminCredential;
 import io.github.ohyoo2005.mediaflow.core.AuditLog;
 import io.github.ohyoo2005.mediaflow.core.AuthorizationPolicy;
 import io.github.ohyoo2005.mediaflow.core.ConfigService;
@@ -44,13 +45,13 @@ public class ConfigController {
     private final ConfigService config;
     private final AuditLog audit;
     private final MediaFlowProperties properties;
-    private final AdminToken token;
+    private final AdminCredential credential;
 
-    ConfigController(ConfigService config, AuditLog audit, MediaFlowProperties properties, AdminToken token) {
+    ConfigController(ConfigService config, AuditLog audit, MediaFlowProperties properties, AdminCredential credential) {
         this.config = config;
         this.audit = audit;
         this.properties = properties;
-        this.token = token;
+        this.credential = credential;
     }
 
     @GetMapping("/api/v1/config")
@@ -85,7 +86,7 @@ public class ConfigController {
     }
 
     private void requireToken() {
-        if (token.value().isEmpty()) {
+        if (!credential.enabled()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "set mediaflow.admin-token to manage settings");
         }
     }

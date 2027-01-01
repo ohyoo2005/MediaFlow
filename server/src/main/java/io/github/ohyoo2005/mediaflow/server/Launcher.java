@@ -1,16 +1,20 @@
 package io.github.ohyoo2005.mediaflow.server;
 
+import io.github.ohyoo2005.mediaflow.core.AdminCredential;
 import io.github.ohyoo2005.mediaflow.core.AppData;
+import io.github.ohyoo2005.mediaflow.core.AuditLog;
 import io.github.ohyoo2005.mediaflow.core.DataDirectoryLock;
 import io.github.ohyoo2005.mediaflow.core.LogCipher;
 import io.github.ohyoo2005.mediaflow.core.Desktop;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import javax.swing.JOptionPane;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationPreparedEvent;
@@ -59,10 +63,10 @@ final class Launcher {
                 if (!background) DesktopShell.browse(URI.create(Files.readString(address).strip()));
                 return;
             }
-            Desktop.adminToken(data);
             int port = Desktop.port(data, PORT);
             if (port != PORT) System.setProperty("server.port", Integer.toString(port));
             System.setProperty(ACTIVE, "true");
+            System.setProperty("mediaflow.generate-admin-token", "true");
             System.setProperty("mediaflow.data-directory", data.toString());
             var configs = new ArrayList<String>();
             beside.ifPresent(jar -> configs.add(configLocation(jar)));
@@ -74,12 +78,17 @@ final class Launcher {
             ConfigurableApplicationContext context = application.run(args);
             String base = "http://localhost:" + context.getEnvironment().getProperty("local.server.port");
             Files.writeString(address, base + "/player/index.html");
-            var token = context.getBean(AdminToken.class);
+            var credential = context.getBean(AdminCredential.class);
+            var audit = context.getBean(AuditLog.class);
+            String admin = base + "/admin/index.html";
+            // signed in automatically only while there is nothing but the initial password to protect
+            Supplier<URI> adminPage = () -> URI.create(admin
+                    + credential.initialPassword().map(initial -> "#token=" + initial).orElse(""));
             var pages = new DesktopShell.Pages(URI.create(base + "/player/index.html"
-                    + context.getBean(StreamKeys.class).tokenQuery()),
-                    () -> URI.create(base + "/admin/index.html#token=" + token.value()));
-            boolean setUp = !context.getBean(IptvController.class).empty();
-            DesktopShell.show(context, pages, token::value,
+                    + context.getBean(StreamKeys.class).tokenQuery()), adminPage);
+            boolean setUp = !context.getBean(IptvController.class).empty()
+                    && credential.initialPassword().isEmpty();
+            DesktopShell.show(context, pages, credential.changeable() ? () -> forgotten(credential, audit) : null,
                     background ? null : setUp ? pages.player() : pages.admin().get());
         } catch (IOException | RuntimeException e) {
             // there is no console to read: say it on screen
@@ -87,6 +96,16 @@ final class Launcher {
             if (GraphicsEnvironment.isHeadless()) System.err.println(message);
             else JOptionPane.showMessageDialog(null, message, "MediaFlow", JOptionPane.ERROR_MESSAGE);
             System.exit(1);
+        }
+    }
+
+    /** Being at this computer is the proof of ownership for a forgotten password. */
+    private static void forgotten(AdminCredential credential, AuditLog audit) {
+        try {
+            audit.record("this computer", "password.reset", "");
+            credential.reset();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

@@ -20,7 +20,7 @@ MEDIAFLOW_PLAYLIST_TOKEN=$(openssl rand -hex 24)
 EOF
 docker compose -f compose.yml -f compose.tls.yml -f compose.cloud.yml up -d --build
 ```
-打开 `https://tv.example.org/admin/`，输入 `.env` 里的管理令牌，按向导设置。
+打开 `https://tv.example.org/admin/`，输入 `.env` 里的管理令牌（写定在配置里的令牌不会要求修改），按向导设置。
 电视上填 `https://tv.example.org/playlist.m3u?token=<播放令牌>&mode=auto`。
 
 ## 安全边界

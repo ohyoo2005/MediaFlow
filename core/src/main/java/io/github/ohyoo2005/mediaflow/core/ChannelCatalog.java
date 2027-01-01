@@ -8,8 +8,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
 
 /** The channels the household wants, plus aliases. Anything else is ignored. */
 public final class ChannelCatalog {
@@ -21,7 +23,8 @@ public final class ChannelCatalog {
     private record RegexAlias(Pattern pattern, String target) {}
 
     /** Swapped as a whole, so a reader never sees a half-applied change. */
-    private record State(Map<String, Channel> channels, Map<String, String> aliases, List<RegexAlias> patterns) {}
+    private record State(Map<String, Channel> channels, Set<String> ids, Map<String, String> aliases,
+                         List<RegexAlias> patterns) {}
 
     private volatile State state;
 
@@ -49,11 +52,12 @@ public final class ChannelCatalog {
                 throw new IllegalArgumentException("invalid alias pattern " + o.substring(3), e);
             }
         }));
-        state = new State(channels, aliases, patterns);
+        var ids = channels.values().stream().map(Channel::id).collect(Collectors.toUnmodifiableSet());
+        state = new State(channels, ids, aliases, patterns);
     }
 
     boolean contains(String channelId) {
-        return state.channels().values().stream().anyMatch(c -> c.id().equals(channelId));
+        return state.ids().contains(channelId);
     }
 
     static String normalize(String name) {

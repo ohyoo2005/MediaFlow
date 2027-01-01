@@ -126,7 +126,11 @@ jobs:
           curl -fsS http://127.0.0.1:8080/actuator/health | grep UP
           sleep 8   # let the startup refresh run
           # F12: run history must work with a read-only root and a noexec /tmp
-          auth="Authorization: Bearer $(docker exec mf cat /app/data/admin-token)"
+          initial=$(docker exec mf cat /app/data/admin-token)
+          auth="Authorization: Bearer ci-password-0001"
+          # the generated password only serves to set one's own
+          docker exec mf curl -fsS -H "Authorization: Bearer $initial" -H 'Content-Type: application/json' \
+            -d "{\"current\":\"$initial\",\"password\":\"ci-password-0001\"}" http://127.0.0.1:8080/api/v1/system/password
           docker exec mf curl -fsS -H "$auth" http://127.0.0.1:8080/api/v1/status | grep '"historyAvailable":true'
           docker exec mf curl -fsS -H "$auth" http://127.0.0.1:8080/api/v1/runs | grep '"startup"'
           # default deny: an unconfigured server publishes nothing
@@ -137,11 +141,13 @@ jobs:
           docker tag mediaflow:ci ghcr.io/ohyoo2005/mediaflow:latest
           docker compose up -d --no-build --wait --wait-timeout 90
           token=$(docker compose exec -T mediaflow cat /app/data/admin-token)
-          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/config | grep '"revision":0'
+          curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            -d "{\"current\":\"$token\",\"password\":\"ci-password-0002\"}" http://127.0.0.1:8080/api/v1/system/password
+          curl -fsS -H "Authorization: Bearer ci-password-0002" http://127.0.0.1:8080/api/v1/config | grep '"revision":0'
           curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/config | grep 401
           docker compose restart
           docker compose up -d --no-build --wait --wait-timeout 90
-          test "$(docker compose exec -T mediaflow cat /app/data/admin-token)" = "$token"
+          curl -fsS -H "Authorization: Bearer ci-password-0002" http://127.0.0.1:8080/api/v1/config | grep '"revision":0'
           docker compose down -v
 
       - name: HTTPS through the Caddy override
