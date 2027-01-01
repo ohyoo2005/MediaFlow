@@ -74,7 +74,11 @@ public final class AtomicFiles {
     private static long sequence(Path backup) {
         String name = backup.getFileName().toString();
         String number = name.substring(name.lastIndexOf('.') + 1);
-        return number.matches("\\d{1,18}") ? Long.parseLong(number) : -1;
+        try {
+            return Long.parseLong(number);
+        } catch (NumberFormatException notOurs) {
+            return -1;
+        }
     }
 
     /** Moves an unreadable file out of the way without losing it. */

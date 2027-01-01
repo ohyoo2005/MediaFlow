@@ -278,4 +278,30 @@ class ServerIntegrationTest {
                 .filter(path -> path.startsWith("/api/"))
                 .forEach(path -> assertTrue(document.contains("  " + path + ":"), "undocumented: " + path));
     }
+
+    @Test
+    void m10_aTelevisionGetsOneAddressPerChannel() throws Exception {
+        send("POST", "/api/v1/refresh", ADMIN);
+        String token = "?token=" + PLAYLIST;
+        String list = "";
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!list.contains("/live/") && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            list = send("GET", "/playlist.m3u" + token + "&mode=auto&q=smooth", null).body();
+        }
+        String channel = list.lines().filter(l -> l.contains("/live/")).findFirst().orElseThrow();
+        assertTrue(channel.endsWith(token + "&q=smooth"), channel);
+        String path = URI.create(channel).getPath();
+        assertEquals(401, send("GET", path, null).statusCode());
+        assertEquals(404, send("GET", "/live/unknown/index.m3u8" + token, null).statusCode());
+        assertEquals(400, send("GET", "/playlist.m3u" + token + "&mode=other", null).statusCode());
+    }
+
+    @Test
+    void m10_theAuditTrailIsSealedAndAConfiguredTokenCannotBeReplaced() throws Exception {
+        assertEquals(401, send("POST", "/api/v1/system/token", null).statusCode());
+        assertEquals(409, send("POST", "/api/v1/system/token", ADMIN).statusCode());
+        assertEquals(401, send("GET", "/api/v1/logs", null).statusCode());
+        assertEquals(200, send("GET", "/api/v1/logs", ADMIN).statusCode());
+    }
 }

@@ -2,7 +2,7 @@
 
 python ci/smoke_jar.py path/to/MediaFlow --app checks an application package instead, with nothing on the PATH.
 """
-import http.server, json, os, pathlib, shutil, signal, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import http.server, importlib, json, os, pathlib, shutil, signal, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 jar = str(pathlib.Path(sys.argv[1]).resolve())
 APP = "http://127.0.0.1:18080"
@@ -61,7 +61,7 @@ def wait_for(check, log, what):
             if check():
                 return
         except OSError:
-            pass
+            pass  # not listening yet: try again until the deadline
         time.sleep(1)
     sys.exit(f"timed out: {what}\n{log.read_text(errors='replace')}")
 
@@ -124,8 +124,7 @@ def desktop_first_run():
         assert json.loads(call("/api/v1/status"))["mediaInspection"] is True, "the bundled FFmpeg is not used"
     listing = f"http://127.0.0.1:{origin.server_address[1]}/list"
     if "--ui" in sys.argv:
-        import ui_test
-        ui_test.first_run(APP, TOKEN, listing)
+        importlib.import_module("ui_test").first_run(APP, TOKEN, listing)
     else:
         found = json.loads(call("/api/v1/import/preview", "POST", body={"url": listing, "lan": True}))
         change(grants=[{"id": "setup-1", "host": "127.0.0.1", "basis": "smoke test", "lan": True}],

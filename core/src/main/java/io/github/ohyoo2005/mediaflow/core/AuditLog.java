@@ -15,7 +15,7 @@ import java.util.List;
 /** Append-only record of administrative changes; the previous file is kept after rotation. */
 public final class AuditLog {
 
-    public record Record(Instant time, String actor, String action, String detail) {}
+    public record Change(Instant time, String actor, String action, String detail) {}
 
     private static final long ROTATE_AT = 1024 * 1024;
     private static final int FIELD_LIMIT = 2000;
@@ -23,7 +23,10 @@ public final class AuditLog {
     private final Path file;
     private final Clock clock;
 
-    public AuditLog(Path file, Clock clock) {
+    private final LogCipher cipher;
+
+    public AuditLog(Path file, Clock clock, LogCipher cipher) {
+        this.cipher = cipher;
         this.file = file;
         this.clock = clock;
     }
@@ -33,21 +36,27 @@ public final class AuditLog {
         if (Files.isRegularFile(file) && Files.size(file) > ROTATE_AT) {
             Files.move(file, previous(), StandardCopyOption.REPLACE_EXISTING);
         }
-        String line = String.join("\t", clock.instant().toString(), field(actor), field(action), field(detail)) + "\n";
+        String line = cipher.seal(LogCipher.redact(
+                String.join("\t", clock.instant().toString(), field(actor), field(action), field(detail)))) + "\n";
         Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
 
     /** Newest first. */
-    public synchronized List<Record> recent(int limit) {
-        var records = new ArrayList<Record>();
+    public synchronized List<Change> recent(int limit) {
+        var records = new ArrayList<Change>();
+        boolean encrypted = false;
         for (Path path : List.of(previous(), file)) {
             if (!Files.isRegularFile(path)) continue;
             try {
-                for (String line : AtomicFiles.readLenient(path)) {
+                for (String stored : AtomicFiles.readLenient(path)) {
+                    boolean sealed = stored.startsWith(LogCipher.PREFIX);
+                    encrypted |= sealed;
+                    // plain lines are history from before encryption; one that follows it was planted
+                    String line = sealed ? cipher.open(stored).orElse("") : encrypted ? "" : stored;
                     var p = line.split("\t", -1);
                     if (p.length != 4) continue;
                     try {
-                        records.add(new Record(Instant.parse(p[0]), p[1], p[2], p[3]));
+                        records.add(new Change(Instant.parse(p[0]), p[1], p[2], p[3]));
                     } catch (DateTimeParseException ignored) {
                         // a damaged line is skipped
                     }

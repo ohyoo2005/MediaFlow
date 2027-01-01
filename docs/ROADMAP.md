@@ -11,6 +11,7 @@
 | M7 播放链路与 HTTPS | [规格](specs/M7-playback-https-ui.md)：推流稳定性、可选转码、RTMP、全链路 HTTPS、界面改版 | 完成 |
 | M8 开箱即用 | [规格](specs/M8-turnkey.md)：阶段性发布、缺源频道、来源健康、抓取代理、内置 ACME 续期、双击运行、界面设置与重设计 | 完成 |
 | M9 可交付产品 | [规格](specs/M9-product.md)：免安装应用包、首次向导、内置播放器、数据备份与恢复、上游剩余特色、Docker 一次部署、工程规范 | 完成 |
+| M10 发布就绪 | [规格](specs/M10-release.md)：自动切线路、流畅模式、日志加密与限量、零信任默认、云端部署、扫描门禁 | 完成 |
 
 对照上游的差距清单见 [UPSTREAM.md](UPSTREAM.md)。
 

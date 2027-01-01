@@ -121,8 +121,14 @@ async function finish(form) {
 }
 
 function drawAddresses(list, addresses) {
+  const row = (label, address) => {
+    const li = element('li', '');
+    li.append(element('small', label + ' '), element('code', address));
+    return li;
+  };
+  const perChannel = a => a + (a.includes('?') ? '&' : '?') + 'mode=auto';
   list.replaceChildren(...(addresses.length
-    ? addresses.map(a => { const li = element('li', ''); li.append(element('code', a)); return li; })
+    ? addresses.flatMap(a => [row('推荐', perChannel(a)), row('网速慢或老设备', perChannel(a) + '&q=smooth')])
     : [element('li', '未发现局域网地址；本机可直接使用内置播放器。')]));
 }
 

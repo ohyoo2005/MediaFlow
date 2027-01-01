@@ -2,9 +2,11 @@ package io.github.ohyoo2005.mediaflow.core;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -12,6 +14,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 /**
  * On-demand RTSP/RTMP to HLS for devices that cannot play them. A process that dies or stops producing
@@ -46,6 +49,9 @@ public final class Restreamer implements AutoCloseable {
 
     private static final String RELAY = "http://127.0.0.1:";
     private static final String LOG = "ffmpeg.log";
+    private static final int SMOOTH_HEIGHT = 480;
+    private static final long MINIMUM_FREE = 512L * 1024 * 1024;
+    private static final long LOG_LIMIT = 1024 * 1024;
     private static final long FIRST_PAUSE = 5_000;
     private static final long LONGEST_PAUSE = 60_000;
     private static final long HEALTHY_AFTER = 60_000;
@@ -58,6 +64,7 @@ public final class Restreamer implements AutoCloseable {
     private final int maxSessions;
     private final Clock clock;
     private final Options options;
+    private LongSupplier freeSpace;
 
     public Restreamer(SafeFetcher fetcher, String ffmpeg, Path root, int maxSessions, Clock clock) {
         this(fetcher, ffmpeg, root, maxSessions, clock, Options.defaults());
@@ -71,11 +78,25 @@ public final class Restreamer implements AutoCloseable {
         this.maxSessions = maxSessions;
         this.clock = clock;
         this.options = options;
+        this.freeSpace = () -> usableSpace(this.root);
         try (var children = Files.list(this.root)) {
             children.forEach(Restreamer::delete);
         } catch (IOException ignored) {
             // nothing to clean up
         }
+    }
+
+    /** For tests: how much room is left where segments are written. */
+    Restreamer freeSpace(LongSupplier bytes) {
+        this.freeSpace = bytes;
+        return this;
+    }
+
+    private static long usableSpace(Path directory) {
+        for (Path p = directory; p != null; p = p.getParent()) {
+            if (Files.exists(p)) return p.toFile().getUsableSpace();
+        }
+        return Long.MAX_VALUE;
     }
 
     /** True for the addresses that are played through a restream. */
@@ -100,7 +121,19 @@ public final class Restreamer implements AutoCloseable {
     public synchronized Path open(String key, String url) throws IOException {
         fetcher.authorize(url);
         if (!handles(url)) throw new SafeFetcher.Denied("restream_is_rtsp_only");
-        return start(key, url);
+        return start(key, url, options);
+    }
+
+    /**
+     * A small transcode for slow networks and old devices, whatever the configured default is.
+     *
+     * @param key distinct from the key of the untouched restream of the same source
+     */
+    public synchronized Path openSmooth(String key, String source, String relay) throws IOException {
+        fetcher.authorize(source);
+        if (!handles(source) && !relay.startsWith(RELAY)) throw new SafeFetcher.Denied("relay_must_be_local");
+        return start(key, handles(source) ? source : relay,
+                new Options(Video.H264, SMOOTH_HEIGHT, options.stallTimeout()));
     }
 
     /**
@@ -112,10 +145,43 @@ public final class Restreamer implements AutoCloseable {
     public synchronized Path openRelay(String key, String source, String relay) throws IOException {
         fetcher.authorize(source);
         if (!relay.startsWith(RELAY)) throw new SafeFetcher.Denied("relay_must_be_local");
-        return start(key, relay);
+        return start(key, relay, options);
     }
 
-    private Path start(String key, String url) throws IOException {
+    /** False while every slot is taken; small transcodes never take the last one. */
+    public synchronized boolean hasRoom(String key) {
+        if (sessions.containsKey(key)) return true;
+        if (sessions.size() >= maxSessions) return false;
+        return !key.endsWith(LivePlayback.SMOOTH) || sessions.keySet().stream()
+                .filter(k -> k.endsWith(LivePlayback.SMOOTH)).count() < Math.max(1, maxSessions - 1);
+    }
+
+    /**
+     * Waits until the restream has something to play.
+     *
+     * @return false if it ended or stayed silent; it is then stopped and will be retried later
+     */
+    public boolean awaitPlayable(String key, Duration patience) throws InterruptedException {
+        long until = System.nanoTime() + patience.toNanos();
+        while (true) {
+            synchronized (this) {
+                var session = sessions.get(key);
+                if (session == null) return false;
+                if (Files.exists(session.directory.resolve("index.m3u8"))) return true;
+                if (!session.process.isAlive()) {
+                    fail(key, "ffmpeg ended with code " + session.process.exitValue());
+                    return false;
+                }
+                if (System.nanoTime() >= until) {
+                    fail(key, "no output after " + patience.toSeconds() + "s");
+                    return false;
+                }
+            }
+            Thread.sleep(100);
+        }
+    }
+
+    private Path start(String key, String url, Options wanted) throws IOException {
         Path directory = root.resolve(key).normalize();
         if (!directory.startsWith(root) || directory.equals(root)) throw new SafeFetcher.Denied("invalid_key");
         var session = sessions.get(key);
@@ -128,15 +194,19 @@ public final class Restreamer implements AutoCloseable {
         }
         var failure = failures.get(key);
         if (failure != null && clock.millis() < failure.retryAt()) return null;
-        if (sessions.size() >= maxSessions) return null;
+        if (!hasRoom(key)) return null;
+        if (freeSpace.getAsLong() < MINIMUM_FREE) {
+            record(key, "not enough disk space");
+            return null;
+        }
         session = new Session();
         session.directory = Files.createDirectories(directory);
         session.url = url;
         session.started = session.lastAccess = session.lastOutput = clock.millis();
         try {
-            session.process = new ProcessBuilder(command(url, directory))
+            session.process = new ProcessBuilder(command(url, directory, wanted))
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(directory.resolve(LOG).toFile()).start();
+                    .redirectError(ProcessBuilder.Redirect.appendTo(directory.resolve(LOG).toFile())).start();
         } catch (IOException e) {
             delete(directory);
             record(key, "cannot start ffmpeg: " + e.getMessage());
@@ -146,17 +216,20 @@ public final class Restreamer implements AutoCloseable {
         return session.directory;
     }
 
-    private List<String> command(String url, Path directory) {
+    private List<String> command(String url, Path directory, Options wanted) {
         var command = new ArrayList<>(List.of(ffmpeg, "-nostdin", "-loglevel", "error"));
         command.addAll(inputOptions(url));
         command.addAll(List.of("-i", url));
-        if (options.video() == Video.COPY) {
+        if (wanted.video() == Video.COPY) {
             command.addAll(List.of("-c:v", "copy"));
         } else {
             command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                     "-g", "50", "-pix_fmt", "yuv420p"));
-            if (options.maxHeight() > 0) {
-                command.addAll(List.of("-vf", "scale=-2:'trunc(min(" + options.maxHeight() + ",ih)/2)*2'"));
+            if (wanted.maxHeight() > 0) {
+                command.addAll(List.of("-vf", "scale=-2:'trunc(min(" + wanted.maxHeight() + ",ih)/2)*2'"));
+            }
+            if (wanted.maxHeight() == SMOOTH_HEIGHT) {
+                command.addAll(List.of("-maxrate", "1200k", "-bufsize", "2400k"));
             }
         }
         // numbering from the clock: a restarted process must not reuse names a player has already seen
@@ -175,6 +248,7 @@ public final class Restreamer implements AutoCloseable {
                 fail(key, "ffmpeg ended with code " + session.process.exitValue());
                 continue;
             }
+            bound(session.directory.resolve(LOG));
             long newest = newestOutput(session.directory);
             if (newest != session.newestFile) {
                 session.newestFile = newest;
@@ -183,6 +257,19 @@ public final class Restreamer implements AutoCloseable {
             } else if (now - session.lastOutput > options.stallTimeout().toMillis()) {
                 fail(key, "no output for " + options.stallTimeout().toSeconds() + "s");
             }
+        }
+    }
+
+    /** A source that makes ffmpeg complain for days must not fill the disk. */
+    private static void bound(Path log) {
+        try {
+            if (Files.exists(log) && Files.size(log) > LOG_LIMIT) {
+                try (var channel = FileChannel.open(log, StandardOpenOption.WRITE)) {
+                    channel.truncate(0);
+                }
+            }
+        } catch (IOException ignored) {
+            // tried again on the next watch
         }
     }
 

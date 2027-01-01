@@ -33,6 +33,13 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 ```
 打开 `http://<地址>:8080/admin/`，输入令牌，按向导设置。配置文件 `config/mediaflow.yml` 可选。
 
+### 云服务器
+见 [在阿里云上部署](docs/DEPLOY-ALIYUN.md)。
+
+## 在电视和手机上看
+在播放软件里填向导最后给出的地址，加上 `mode=auto`：`http://<电脑地址>:8080/playlist.m3u?mode=auto`。
+每个频道一条，线路失效时服务端自动换下一条。网速慢或设备旧时再加 `&q=smooth`（转成 480p，需要 FFmpeg，且占用电脑 CPU）。
+
 ### HTTPS
 - **接入**：公网来源与直播地址必须是 HTTPS（`mediaflow.require-https`，默认开启）；`lan: true` 的家庭设备不受此限。证书校验不可关闭。
 - **对外**：在“设置”里填域名与邮箱即可自动申请、续期 Let's Encrypt 证书（端口 8443）。HTTP-01 验证需要公网能访问 80 端口；家庭宽带通常不行，改用 DNS-01（阿里云或 Cloudflare）。证书生效后，其他设备的 HTTP 请求会跳转到 `https://域名:8443`，所以家里要能解析并访问这个域名。详见[运维](docs/OPERATIONS.md#https)。

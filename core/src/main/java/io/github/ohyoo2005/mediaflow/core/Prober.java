@@ -75,7 +75,7 @@ public final class Prober {
             var variants = checkUris(text, base);
             if (variants.isEmpty()) return Measurement.fail("empty_playlist");
             var matcher = RESOLUTION.matcher(text);
-            while (matcher.find()) height = Math.max(height, Integer.parseInt(matcher.group(1)));
+            while (matcher.find()) height = Math.max(height, number(matcher.group(1)));
             // every variant is inspected: a player may pick any of them
             List<String> segments = List.of();
             for (String variant : variants.stream().distinct().toList()) {
@@ -101,7 +101,13 @@ public final class Prober {
         if (!playlist.contains("#EXT-X-ENDLIST")) return false;
         var matcher = DURATION.matcher(playlist);
         double seconds = 0;
-        while (matcher.find()) seconds += Double.parseDouble(matcher.group(1));
+        while (matcher.find()) {
+            try {
+                seconds += Double.parseDouble(matcher.group(1));
+            } catch (NumberFormatException malformed) {
+                return false; // unknown length: not proof of a placeholder
+            }
+        }
         return seconds < PLACEHOLDER_SECONDS;
     }
 
@@ -185,10 +191,19 @@ public final class Prober {
         return parse(new String(process.getInputStream().readNBytes(4096), StandardCharsets.UTF_8));
     }
 
+    /** 0, which means unknown, for a number too large to be a picture height. */
+    private static int number(String digits) {
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     private static Media parse(String output) {
         var height = HEIGHT.matcher(output);
         var codec = CODEC.matcher(output);
-        return new Media(height.find() ? Integer.parseInt(height.group(1)) : 0, codec.find() ? codec.group(1) : "");
+        return new Media(height.find() ? number(height.group(1)) : 0, codec.find() ? codec.group(1) : "");
     }
 
     /** RTSP and RTMP cannot be sampled over the fetcher, so ffprobe connects itself (home devices only). */
