@@ -25,6 +25,7 @@ public final class AdminCredential {
     private static final int ITERATIONS = 210_000;
     private static final int MINIMUM = 8;
     private static final int MAXIMUM = 128;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Path data;
     private final String configured;
@@ -93,7 +94,7 @@ public final class AdminCredential {
             throw new IllegalArgumentException("the password is too simple");
         }
         var salt = new byte[16];
-        new SecureRandom().nextBytes(salt);
+        RANDOM.nextBytes(salt);
         var base64 = Base64.getEncoder();
         AtomicFiles.writePrivate(file(), SCHEME + "$" + ITERATIONS + "$" + base64.encodeToString(salt) + "$"
                 + base64.encodeToString(hash(password, salt, ITERATIONS)));
