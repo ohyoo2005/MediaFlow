@@ -259,8 +259,11 @@ class ServerIntegrationTest {
         assertEquals(200, preview.statusCode(), preview.body());
         assertTrue(preview.body().contains("\"import:") && preview.body().contains("live.example.org"), preview.body());
         assertEquals(400, post("/api/v1/import/preview", "{\"content\":\"nothing here\",\"lan\":false}").statusCode());
-        assertEquals(400, post("/api/v1/import/preview",
+        // an address in the home is recognised as such and tried; the metadata service of a cloud never is
+        assertEquals(502, post("/api/v1/import/preview",
                 "{\"url\":\"http://127.0.0.1:1/x\",\"lan\":false}").statusCode());
+        assertEquals(400, post("/api/v1/import/preview",
+                "{\"url\":\"http://169.254.169.254/latest\",\"lan\":true}").statusCode());
         assertTrue(send("GET", "/api/v1/system", ADMIN).body().contains("\"needsSetup\":false"));
         var autostart = put("/api/v1/system/autostart", "{\"enabled\":true}");
         assertEquals(409, autostart.statusCode());
