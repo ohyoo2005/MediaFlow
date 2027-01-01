@@ -11,6 +11,9 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # a pull request is judged on the whole tree, as main is: a finding must not first appear after merging
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
     permissions:
       contents: read
       security-events: write
@@ -38,6 +41,7 @@ jobs:
           config: |
             paths-ignore:
               - '**/*.min.js'
+              - 'server/src/main/resources/static/vendor/**'
       - if: matrix.build == 'manual'
         run: mvn -B -ntp compile
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4

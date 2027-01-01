@@ -286,7 +286,11 @@ function cycleLogoMode(el, url) {
 }
 
 // The player only ever plays what this service publishes; the query carries the playlist token.
-const playlists = [{ id: 'mediaflow', name: 'MediaFlow', url: '/player/playlist.m3u' + location.search, enabled: true }];
+// Relative, so that a page opened through a device link stays behind it. Only a well-formed token is passed on.
+const playlistToken = new URLSearchParams(location.search).get('token') || '';
+const playlistUrl = /^[A-Za-z0-9._~-]{16,}$/.test(playlistToken)
+  ? 'playlist.m3u?token=' + encodeURIComponent(playlistToken) : 'playlist.m3u';
+const playlists = [{ id: 'mediaflow', name: 'MediaFlow', url: playlistUrl, enabled: true }];
 
 const plData = {};            // playlist id -> { raw, idx, info, ts, sig }
 const plStatus = {};          // playlist id -> { n, info, err, warn }
