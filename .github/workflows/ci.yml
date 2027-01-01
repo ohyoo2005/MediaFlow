@@ -138,7 +138,7 @@ jobs:
       - name: One command deployment
         run: |
           docker rm -f mf
-          docker tag mediaflow:ci ghcr.io/ohyoo2005/mediaflow:latest
+          docker tag mediaflow:ci mediaflow:latest
           docker compose up -d --no-build --wait --wait-timeout 90
           token=$(docker compose exec -T mediaflow cat /app/data/admin-token)
           curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \

@@ -1,7 +1,7 @@
 services:
   mediaflow:
     build: .
-    image: ghcr.io/ohyoo2005/mediaflow:latest
+    image: ${MEDIAFLOW_IMAGE:-mediaflow:latest}
     restart: unless-stopped
     ports: ["8080:8080"]
     read_only: true
