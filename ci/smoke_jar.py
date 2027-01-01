@@ -7,6 +7,7 @@ import http.server, importlib, json, os, pathlib, shutil, signal, ssl, subproces
 jar = str(pathlib.Path(sys.argv[1]).resolve())
 APP = "http://127.0.0.1:18080"
 TOKEN = "smoke-admin-token-0001"
+CHOSEN = "browser-password-1"  # what ci/ui_test.py sets as well
 
 
 class Origin(http.server.BaseHTTPRequestHandler):
@@ -120,25 +121,30 @@ def desktop_first_run():
     TOKEN = (data / "admin-token").read_text().strip()
     system = json.loads(call("/api/v1/system"))
     assert system["needsSetup"] is True and system["autostart"] is False, system
-    if "--app" in sys.argv:
-        assert json.loads(call("/api/v1/status"))["mediaInspection"] is True, "the bundled FFmpeg is not used"
+    # the initial password can do nothing but be replaced
+    assert system["passwordInitial"] is True and status_of("/api/v1/config") == 428, system
     listing = f"http://127.0.0.1:{origin.server_address[1]}/list"
     if "--ui" in sys.argv:
         importlib.import_module("ui_test").first_run(APP, TOKEN, listing)
+        TOKEN = CHOSEN
     else:
+        call("/api/v1/system/password", "POST", body={"current": TOKEN, "password": CHOSEN})
+        TOKEN = CHOSEN
         found = json.loads(call("/api/v1/import/preview", "POST", body={"url": listing, "lan": True}))
         change(grants=[{"id": "setup-1", "host": "127.0.0.1", "basis": "smoke test", "lan": True}],
                sources=[{"id": "list-1", "location": found["location"]}],
                channels=[{"group": c["group"], "name": c["name"], "aliases": []} for c in found["preview"]["channels"]])
         call("/api/v1/system/autostart", "PUT", body={"enabled": True})
         call("/api/v1/refresh", "POST")
+    if "--app" in sys.argv:
+        assert json.loads(call("/api/v1/status"))["mediaInspection"] is True, "the bundled FFmpeg is not used"
     wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after set-up")
     assert json.loads(call("/api/v1/system"))["autostart"] is True
     stop(app)
 
     # everything survives a restart, and the set-up is not asked for again
     app, log = launch("desktop-again.log")
-    assert (data / "admin-token").read_text().strip() == TOKEN
+    assert not (data / "admin-token").exists(), "the initial password survived being replaced"
     assert json.loads(call("/api/v1/system"))["needsSetup"] is False
     wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after a restart")
     assert json.loads(call("/api/v1/system/autostart", "PUT", body={"enabled": False})) == {"enabled": False}

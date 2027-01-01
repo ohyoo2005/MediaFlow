@@ -4,8 +4,11 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -40,20 +43,42 @@ public final class AuthorizationPolicy {
 
     private static final Set<String> SCHEMES = Set.of("http", "https", "rtsp", "rtmp");
 
-    private volatile List<Grant> grants;
+    private volatile Index index;
     private volatile boolean httpsRequired;
     private final List<String> blockedKeywords;
     private final Clock clock;
 
     public AuthorizationPolicy(List<Grant> grants, List<String> blockedKeywords, Clock clock) {
-        this.grants = List.copyOf(grants);
+        this.index = Index.of(grants);
         this.blockedKeywords = blockedKeywords.stream().filter(k -> !k.isBlank())
                 .map(k -> k.toLowerCase(Locale.ROOT)).toList();
         this.clock = clock;
     }
 
     void replaceGrants(List<Grant> next) {
-        grants = List.copyOf(next);
+        index = Index.of(next);
+    }
+
+    /** Grants by host: lists of thousands of hosts must not make every check walk all of them. */
+    private record Index(Map<String, List<Grant>> exact, List<Grant> wildcards) {
+        static Index of(List<Grant> grants) {
+            var exact = new HashMap<String, List<Grant>>();
+            var wildcards = new ArrayList<Grant>();
+            for (Grant grant : grants) {
+                if (grant.host().startsWith("*.")) wildcards.add(grant);
+                else exact.computeIfAbsent(grant.host(), h -> new ArrayList<>()).add(grant);
+            }
+            return new Index(exact, wildcards);
+        }
+
+        /** Grants naming the host come before wildcard ones. */
+        List<Grant> covering(String host) {
+            var found = new ArrayList<>(exact.getOrDefault(host, List.of()));
+            for (Grant grant : wildcards) {
+                if (host.endsWith(grant.host().substring(1))) found.add(grant);
+            }
+            return found;
+        }
     }
 
     /** Refuses plain HTTP except to devices inside the home. */
@@ -86,8 +111,8 @@ public final class AuthorizationPolicy {
         String host = uri.getHost().toLowerCase(Locale.ROOT);
         LocalDate today = LocalDate.now(clock);
         boolean expired = false;
-        for (Grant grant : grants) {
-            if (!hostMatches(grant.host(), host) || !pathMatches(grant.pathPrefix(), path)) continue;
+        for (Grant grant : index.covering(host)) {
+            if (!pathMatches(grant.pathPrefix(), path)) continue;
             if (grant.validUntil() != null && today.isAfter(grant.validUntil())) {
                 expired = true;
                 continue;
@@ -99,10 +124,6 @@ public final class AuthorizationPolicy {
             return new Decision(true, "granted", grant);
         }
         return Decision.deny(expired ? "grant_expired" : "no_grant");
-    }
-
-    private static boolean hostMatches(String pattern, String host) {
-        return pattern.startsWith("*.") ? host.endsWith(pattern.substring(1)) : host.equals(pattern);
     }
 
     private static boolean pathMatches(String prefix, String path) {

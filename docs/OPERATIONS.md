@@ -43,7 +43,10 @@
 - 在反向代理后面时，限流和审计看到的是代理地址。
 - 一个数据目录只能运行一个实例（`data/instance.lock`）。
 - Docker 数据卷 `/app/data` 含界面配置、令牌与历史，请备份，不要随意删除。
-- Docker 忘记令牌：`docker compose exec mediaflow cat /app/data/admin-token`；配置了 `admin-token` 则以配置为准。
+- 管理密码：首次启动生成初始密码（`data/admin-token`），登录后必须先改成自己的，改之前管理接口返回 428。之后只保存哈希（`data/admin-password`），初始密码文件删除。忘记时：托盘菜单“重置管理密码”；服务器或 Docker 删除 `data/admin-password` 后重启，会生成新的初始密码。配置了 `admin-token` 则以配置为准，不强制修改。
+- 从旧版本升级：原来自动生成的令牌视为初始密码，首次登录要求改掉；用它写脚本的，请改用新密码或在配置里固定 `admin-token`。
+- 列表规模：频道、来源、授权各最多 5000。几千条线路的首次测速需要较长时间，已测完的频道会先发布；一次刷新超过 `refresh-timeout`（默认 2 小时）会放弃本次结果。
+- 检测并发：`concurrency`（默认 16）、`per-host`（默认 2）只影响定时刷新。
 - 手动刷新（宿主机，需配置 admin-token）：
   `curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/refresh`
 - 指标：`mediaflow_streams_published`、`mediaflow_refresh_seconds{outcome}`、`mediaflow_candidates_rejected_total{reason}`。

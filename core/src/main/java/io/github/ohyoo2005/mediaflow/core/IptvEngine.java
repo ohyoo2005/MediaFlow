@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 /** One refresh: load sources, filter by authorization, probe, rank, publish. */
 public final class IptvEngine {
@@ -109,7 +110,7 @@ public final class IptvEngine {
 
     /** Wanted channels that have nothing to play. */
     public List<ChannelCatalog.Channel> missing() {
-        var present = streams().stream().map(Stream::channelId).collect(java.util.stream.Collectors.toSet());
+        var present = streams().stream().map(Stream::channelId).collect(Collectors.toSet());
         return catalog.all().stream().filter(c -> !present.contains(c.id())).toList();
     }
 
@@ -162,10 +163,10 @@ public final class IptvEngine {
         });
         if (own.isEmpty()) return; // the previous entries stay until the refresh has a verdict
         var ranked = rank(candidates, own);
+        var current = snapshot.stream().collect(Collectors.groupingBy(Stream::channelId));
         var merged = new ArrayList<Stream>();
         for (var wanted : catalog.all()) {
-            var from = wanted.id().equals(channel.id()) ? ranked : snapshot;
-            from.stream().filter(s -> s.channelId().equals(wanted.id())).forEach(merged::add);
+            merged.addAll(wanted.id().equals(channel.id()) ? ranked : current.getOrDefault(wanted.id(), List.of()));
         }
         snapshot = List.copyOf(merged);
     }
@@ -228,8 +229,11 @@ public final class IptvEngine {
             var strangers = new java.util.HashMap<String, Integer>();
             var logos = new java.util.HashMap<String, String>();
             var declared = new java.util.LinkedHashSet<String>();
-            for (Source source : sources) {
-                Loaded loaded = load(source);
+            var wanted = sources;
+            var contents = loadAll(wanted);
+            for (int i = 0; i < wanted.size(); i++) {
+                Source source = wanted.get(i);
+                Loaded loaded = contents.get(i);
                 record(source.id(), loaded.error());
                 if (loaded.error() != null) errors.add(source.id() + ": " + loaded.error());
                 if (loaded.entries() == null) {
@@ -286,6 +290,32 @@ public final class IptvEngine {
             if (!completed) snapshot = previous; // a cancelled or failed refresh leaves no trace
             running.set(false);
         }
+    }
+
+    private static final int SOURCES_AT_ONCE = 8;
+
+    /** Thousands of sources read one after another would never finish. Results keep the order given. */
+    private List<Loaded> loadAll(List<Source> wanted) throws InterruptedException {
+        var permits = new Semaphore(SOURCES_AT_ONCE);
+        var tasks = wanted.stream().<Callable<Loaded>>map(source -> () -> {
+            permits.acquire();
+            try {
+                return load(source);
+            } finally {
+                permits.release();
+            }
+        }).toList();
+        var loaded = new ArrayList<Loaded>(wanted.size());
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (var future : executor.invokeAll(tasks)) {
+                try {
+                    loaded.add(future.get());
+                } catch (java.util.concurrent.ExecutionException e) {
+                    loaded.add(new Loaded(null, "internal_error"));
+                }
+            }
+        }
+        return loaded;
     }
 
     /** @param entries null when neither the source nor a cached copy is usable */
@@ -474,9 +504,9 @@ public final class IptvEngine {
         }
         order = order.thenComparing(Map.Entry::getKey);
         var streams = new ArrayList<Stream>();
+        var byChannel = ok.entrySet().stream().collect(Collectors.groupingBy(e -> candidates.get(e.getKey()).id()));
         for (var channel : catalog.all()) {
-            ok.entrySet().stream()
-                    .filter(e -> channel.equals(candidates.get(e.getKey())))
+            byChannel.getOrDefault(channel.id(), List.of()).stream()
                     .sorted(order)
                     .limit(settings.streamsPerChannel())
                     .forEach(e -> streams.add(new Stream(channel.id(), channel.group(), channel.name(), e.getKey())));

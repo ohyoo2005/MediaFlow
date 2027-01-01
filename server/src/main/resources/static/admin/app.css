@@ -71,16 +71,14 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; accent-
 #login input { height: 40px; }
 
 #wizard { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
-.sheet { width: 100%; max-width: 600px; padding: 24px; background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); }
+.sheet { width: 100%; max-width: 680px; padding: 24px; background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); }
 .sheet .brand { padding: 0; height: auto; }
-.sheet form, #step-3 { display: grid; gap: 16px; }
+.sheet form, #step-4 { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .sheet .hint, .sheet p { margin: 0; }
 .sheet footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .sheet input[type=file] { height: auto; padding: 6px; }
 #steps { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0; padding: 0; list-style-position: inside; color: var(--muted); }
 #steps li[aria-current=step] { color: var(--primary); font-weight: 600; }
-#hosts { max-height: 40vh; overflow: auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--split); border-radius: 8px; }
-#hosts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--split); }
 .addresses { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .addresses code { user-select: all; }
 
@@ -195,3 +193,33 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
   td.empty { display: block; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* the list guide and long tables */
+.centred { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.card-form { width: 100%; max-width: 400px; display: grid; gap: 16px; padding: 32px 24px; background: var(--surface);
+  border-radius: 8px; box-shadow: var(--shadow); }
+.card-form .mark { justify-self: center; width: 48px; height: 48px; border-radius: 12px; }
+.card-form h1 { text-align: center; }
+.card-form .hint { margin: 0; }
+.card-form input { height: 40px; }
+.offer { display: grid; gap: 8px; justify-items: start; padding: 12px 16px; border: 1px dashed var(--line); border-radius: 8px;
+  background: var(--fill); }
+.offer a { color: var(--primary); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.toolbar input[type=search] { flex: 1 1 160px; }
+.toolbar .hint { flex: 1 1 200px; margin: 0; }
+.card-head .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+input[type=search] { margin-bottom: 0; }
+.card-body > input[type=search] { max-width: 320px; margin-bottom: 12px; }
+.card-body > .toolbar { justify-content: flex-end; margin: 12px 0 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 24vh; overflow: auto; margin-top: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 16px;
+  cursor: pointer; font-size: 13px; }
+.chip:has(:checked) { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+.rows { max-height: 38vh; overflow: auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--split); border-radius: 8px; }
+.rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px;
+  border-bottom: 1px solid var(--split); }
+.rows li:last-child { border-bottom: 0; }
+.rows .check { flex: 1 1 220px; flex-wrap: wrap; min-width: 0; }
+.alert p { margin: 0 0 8px; }
+.alert button { height: auto; min-height: var(--control); white-space: normal; }

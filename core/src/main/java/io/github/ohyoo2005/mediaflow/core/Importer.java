@@ -5,17 +5,20 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.stream.Stream;
 
 /** Shows what a list contains, so the owner can decide what to authorize and keep. */
 public final class Importer {
 
-    public record Channel(String group, String name, int streams) {}
+    /** @param hosts where its streams are, in order of appearance */
+    public record Channel(String group, String name, int streams, List<String> hosts) {}
 
     /** @param lan looks like a device in the home network */
     public record Host(String host, int streams, boolean lan) {}
@@ -23,7 +26,7 @@ public final class Importer {
     public record Preview(List<Channel> channels, List<Host> hosts, List<String> guides) {}
 
     public static final int LIMIT = 5 * 1024 * 1024;
-    private static final int CHANNELS = 2000;
+    private static final int CHANNELS = ManagedConfig.LIMIT;
     private static final String GENRE = ",#genre#";
 
     private Importer() {}
@@ -44,15 +47,17 @@ public final class Importer {
             }
             // addresses the policy would refuse anyway are not offered
             if (uri.getHost() == null || uri.getRawUserInfo() != null) continue;
-            hosts.merge(uri.getHost().toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
+            String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+            hosts.merge(host, 1, Integer::sum);
             String name = entry.name().replaceAll("\\p{Cntrl}", " ").strip();
             if (!fits(name)) continue;
             // names the configuration treats as one channel are one channel here too
             String key = ChannelCatalog.normalize(name);
             if (channels.size() < CHANNELS || channels.containsKey(key)) {
                 String group = groups.getOrDefault(name, "未分组");
-                channels.merge(key, new Channel(fits(group) ? group : "未分组", name, 1),
-                        (first, one) -> new Channel(first.group(), first.name(), first.streams() + 1));
+                channels.merge(key, new Channel(fits(group) ? group : "未分组", name, 1, List.of(host)),
+                        (first, one) -> new Channel(first.group(), first.name(), first.streams() + 1,
+                                Stream.concat(first.hosts().stream(), one.hosts().stream()).distinct().toList()));
             }
         }
         if (channels.isEmpty()) throw new IllegalArgumentException("no channels were found in the list");
@@ -113,8 +118,9 @@ public final class Importer {
     }
 
     /** Only literal and local names: no lookups of public hosts while previewing. */
-    private static boolean isHome(String host) {
-        if (host.endsWith(".local") || host.equals("localhost")) return true;
+    public static boolean isHome(String host) {
+        // a name without a dot (nas, router) only resolves inside the home network
+        if (host.endsWith(".local") || host.endsWith(".lan") || !host.contains(".") && !host.startsWith("[")) return true;
         if (!host.matches("[0-9.]+") && !host.startsWith("[")) return false;
         try {
             InetAddress address = InetAddress.getByName(host);
@@ -122,6 +128,12 @@ public final class Importer {
         } catch (UnknownHostException e) {
             return false;
         }
+    }
+
+    /** @param location a web address, or what {@link #store} returned */
+    public static String read(Path data, String location, boolean lan) throws IOException, InterruptedException {
+        return isStored(location) ? Files.readString(resolve(data, location), StandardCharsets.UTF_8)
+                : fetch(location, lan);
     }
 
     /**

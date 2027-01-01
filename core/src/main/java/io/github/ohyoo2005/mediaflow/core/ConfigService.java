@@ -23,6 +23,8 @@ public final class ConfigService {
         private static final long serialVersionUID = 1L;
     }
 
+    private static final int LISTED = 50;
+
     private final Base base;
     private final ManagedConfigStore store;
     private final AuditLog audit;
@@ -95,7 +97,10 @@ public final class ConfigService {
                         .map(e -> (old.containsKey(id.apply(e)) ? "~" : "+") + id.apply(e)),
                 old.keySet().stream().filter(k -> !ids.contains(k)).map(k -> "-" + k))
                 .toList();
-        return changes.isEmpty() ? "unchanged" : String.join(" ", changes);
+        if (changes.isEmpty()) return "unchanged";
+        if (changes.size() <= LISTED) return String.join(" ", changes);
+        // a bulk import stays one readable, complete audit line
+        return String.join(" ", changes.subList(0, LISTED)) + " and " + (changes.size() - LISTED) + " more";
     }
 
     /** The configuration file wins, also when it changed after something was added here. */

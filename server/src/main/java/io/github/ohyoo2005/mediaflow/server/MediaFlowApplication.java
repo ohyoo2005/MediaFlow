@@ -49,7 +49,7 @@ public class MediaFlowApplication {
     }
 
     /** The application packages carry FFmpeg next to the jar. */
-    private static String tool(String configured) {
+    static String tool(String configured) {
         return BundledTools.locate(configured,
                 Desktop.jarDirectory(System.getProperty("java.class.path")).orElse(null));
     }

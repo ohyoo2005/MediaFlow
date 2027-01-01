@@ -23,7 +23,17 @@ public final class SafeFetcher implements AutoCloseable {
     public static final class Denied extends IOException {
         private static final long serialVersionUID = 1L;
 
-        public Denied(String reason) { super(reason); }
+        private final String host;
+
+        public Denied(String reason) { this(reason, null); }
+
+        Denied(String reason, String host) {
+            super(reason);
+            this.host = host;
+        }
+
+        /** The host that was refused, or null when the reason is not about a host. */
+        public String host() { return host; }
     }
 
     private final AuthorizationPolicy policy;
@@ -128,6 +138,14 @@ public final class SafeFetcher implements AutoCloseable {
         throw new IOException("too many redirects");
     }
 
+    private static String hostOf(String url) {
+        try {
+            return URI.create(url.strip()).getHost();
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     private static final class State {
         final long started = System.nanoTime();
         volatile URI finalUri;
@@ -157,7 +175,7 @@ public final class SafeFetcher implements AutoCloseable {
     /** Authorization plus a network-address check, so public names cannot reach home devices. */
     public URI authorize(String url) throws IOException {
         var decision = policy.check(url);
-        if (!decision.allowed()) throw new Denied(decision.reason());
+        if (!decision.allowed()) throw new Denied(decision.reason(), hostOf(url));
         URI uri = URI.create(url.strip());
         for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
             if (address.isLinkLocalAddress() || address.isAnyLocalAddress() || address.isMulticastAddress())
