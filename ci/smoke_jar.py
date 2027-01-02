@@ -142,8 +142,14 @@ def desktop_first_run():
     assert json.loads(call("/api/v1/system"))["autostart"] is True
     stop(app)
 
-    # everything survives a restart, and the set-up is not asked for again
+    # everything survives a restart, and the set-up is not asked for again; as after an upgrade, which
+    # keeps a copy of the data first
+    marker = data / "installed-build"
+    assert not marker.read_text().startswith("unpackaged"), "the jar does not know its own build"
+    assert not (data / "upgrade-backups").exists()
+    marker.write_text("an older build\n")
     app, log = launch("desktop-again.log")
+    assert list((data / "upgrade-backups").glob("*/managed.tsv")), "no copy was kept before upgrading"
     assert not (data / "admin-token").exists(), "the initial password survived being replaced"
     assert json.loads(call("/api/v1/system"))["needsSetup"] is False
     wait_for(lambda: "/a.ts" in call("/playlist.m3u"), log, "stream after a restart")
