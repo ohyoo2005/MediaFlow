@@ -243,6 +243,7 @@ let editing = null;
 function drawMoveButton() {
   $('move-group').disabled = !chosenChannels.size;
   $('move-group').textContent = chosenChannels.size ? `移到分组（${chosenChannels.size}）` : '移到分组';
+  $('delete-channels').disabled = !chosenChannels.size;
 }
 
 /** The server removes what only this source offered when the change is saved; say how much that is. */
@@ -598,6 +599,12 @@ $('dlg-channel').addEventListener('close', () => {
   $('h-channel').textContent = '新增频道';
 });
 $('move-group').addEventListener('click', () => $('dlg-move').showModal());
+$('delete-channels').addEventListener('click', () => {
+  if (!confirm(`删除所选的 ${chosenChannels.size} 个频道？保存后生效，自动收录不会再把它们收回。`)) return;
+  config.channels = config.channels.filter(c => !chosenChannels.has(c.name));
+  chosenChannels.clear();
+  changed();
+});
 $('move').addEventListener('submit', event => {
   event.preventDefault();
   const group = event.target.elements.group.value.trim();
