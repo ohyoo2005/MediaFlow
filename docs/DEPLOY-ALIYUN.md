@@ -11,7 +11,7 @@
 
 ## 部署
 ```bash
-git clone --branch <版本标签> https://github.com/ohyoo2005/MediaFlow.git && cd MediaFlow
+git clone --branch <版本标签> <本仓库地址> mediaflow && cd mediaflow
 umask 077
 cat > .env <<EOF
 MEDIAFLOW_DOMAIN=tv.example.org

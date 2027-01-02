@@ -1,6 +1,15 @@
 # Changelog
 
 ## [Unreleased]
+### Added (M12)
+- 设备接入：签名、限期、可吊销的设备链接，二维码与 6 位配对码；只读监控令牌；“仅限已配对设备”开关
+- 按设备限速；清单 `ETag`；`/.well-known/mediaflow.json` 与 `device.json`
+- 每小时自检，概览页列出需要处理的事项
+- 接入指南与可运行的客户端示例
+### Changed (M12)
+- **Java 包名改为 `app.mediaflow`**；`compose.yml` 默认镜像名改为本地构建的 `mediaflow:latest`（用已发布镜像时设置 `MEDIAFLOW_IMAGE`）
+### Fixed (M12)
+- 播放器不再把页面地址里的任意查询串拼进请求（CodeQL `js/client-side-request-forgery`）
 ### Added (M11)
 - 导入列表后先逐频道检测可访问性，再挑选要添加的；“来源”页可随时再导入
 - 可选推荐列表 Free-TV/IPTV（用户点击后才读取，不打包其数据）

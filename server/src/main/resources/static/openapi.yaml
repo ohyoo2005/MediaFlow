@@ -191,3 +191,84 @@ paths:
       responses:
         '200': {description: OK}
         '401': {description: missing or wrong token}
+  /api/v1/devices:
+    get:
+      summary: Devices that were given a link, and whether anonymous access is closed
+      responses:
+        '200': {description: '{requirePairing, devices[]}'}
+    post:
+      summary: Give a device a link ({name, scope PLAY|MONITOR, validity DAY|WEEK|YEAR|ONGOING})
+      responses:
+        '200': {description: '{id, name, expires, token, links[]}'}
+        '400': {description: bad name, missing field or 50 devices already}
+        '503': {description: not saved; nothing changed}
+  /api/v1/devices/pairing:
+    post:
+      summary: A six digit code the device redeems itself (same body as above; 10 minutes, single use)
+      responses:
+        '200': {description: '{code, expires}'}
+        '400': {description: bad name or missing field}
+  /api/v1/devices/{id}/access:
+    get:
+      summary: The links of a device again
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: OK}
+        '404': {description: no such device}
+  /api/v1/devices/{id}/reset:
+    post:
+      summary: New links; the old ones stop working and the validity starts over
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: OK}
+        '404': {description: no such device}
+  /api/v1/devices/{id}:
+    delete:
+      summary: Revoke a device
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '204': {description: revoked}
+        '404': {description: no such device}
+  /api/v1/devices/settings:
+    put:
+      summary: Close or open anonymous access on the private network ({requirePairing})
+      responses:
+        '200': {description: the device list}
+        '400': {description: there is no device that could still get in}
+  /api/v1/pair:
+    post:
+      summary: Redeem a pairing code ({code}); over HTTPS or from the private network only
+      security: []
+      responses:
+        '200': {description: '{id, name, expires, token, links[]}'}
+        '400': {description: the code is wrong, used or expired}
+        '403': {description: plain HTTP from the internet}
+        '429': {description: too many attempts; see Retry-After}
+  /api/v1/health/report:
+    get:
+      summary: What needs the owner's attention (also readable with a MONITOR token)
+      responses:
+        '200': {description: '{notices[{level, code, text}]}'}
+  /.well-known/mediaflow.json:
+    get:
+      summary: Identifies the service and where to pair
+      security: []
+      responses:
+        '200': {description: '{service, api, pairing, openapi}'}
+  /sub/{ticket}/playlist.m3u:
+    get:
+      summary: The channel list of a linked device (ETag; also playlist.txt, epg.xml, player/index.html)
+      security: []
+      parameters: [{name: ticket, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: OK}
+        '304': {description: unchanged}
+        '401': {description: unknown, revoked or expired link}
+        '429': {description: too often; see Retry-After}
+  /sub/{ticket}/device.json:
+    get:
+      summary: What a client needs to stay in step
+      security: []
+      parameters: [{name: ticket, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: '{name, expires, playlist, guide, playlistVersion, refreshSeconds}'}
