@@ -81,7 +81,8 @@ class DeviceController {
     View list() {
         Instant now = clock.instant();
         return new View(devices.requirePairing(), devices.list().stream().map(d -> new Row(d.id(), d.name(),
-                d.scope(), d.validity(), d.created(), d.expires(), d.lastSeen(), !d.expires().isAfter(now), d.groups())).toList());
+                d.scope(), d.validity(), d.created(), d.expires(), d.lastSeen(), !d.expires().isAfter(now),
+                d.groups())).toList());
     }
 
     @PostMapping("/api/v1/devices")
