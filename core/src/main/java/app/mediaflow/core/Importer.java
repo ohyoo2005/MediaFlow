@@ -66,7 +66,7 @@ public final class Importer {
                 SourceParser.guides(content));
     }
 
-    private static boolean fits(String text) {
+    static boolean fits(String text) {
         return !text.isBlank() && text.length() <= 128 && text.chars().noneMatch(Character::isISOControl);
     }
 
@@ -95,7 +95,7 @@ public final class Importer {
     }
 
     /** Group per channel name, from group-title attributes or "name,#genre#" lines. */
-    private static java.util.Map<String, String> groups(String content) {
+    static java.util.Map<String, String> groups(String content) {
         var groups = new java.util.HashMap<String, String>();
         String section = null;
         String title = null;

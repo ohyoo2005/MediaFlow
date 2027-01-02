@@ -1,5 +1,6 @@
 package app.mediaflow.server;
 
+import app.mediaflow.core.DeviceRegistry.Device;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -26,6 +27,16 @@ final class DeviceLink {
 
     static boolean linked(HttpServletRequest request) {
         return request.getAttribute(DEVICE) != null;
+    }
+
+    /** Whether the device asking may watch this channel group; anyone not coming through a link may. */
+    static boolean allows(HttpServletRequest request, String group) {
+        return !(request.getAttribute(DEVICE) instanceof Device device) || device.allows(group);
+    }
+
+    static boolean allows(String group) {
+        return !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)
+                || allows(attributes.getRequest(), group);
     }
 
     /** False outside a request. */

@@ -62,7 +62,8 @@ class PlayController {
     String playlist(HttpServletRequest request) {
         String root = request.getContextPath();
         String guide = jobs.epg() == null ? null : root + "/epg.xml" + keys.tokenQuery();
-        return Playlists.m3u(engine.streams(), guide, s -> root + "/play/" + keys.of(s) + "/index.m3u8",
+        var streams = engine.streams().stream().filter(s -> DeviceLink.allows(request, s.group())).toList();
+        return Playlists.m3u(streams, guide, s -> root + "/play/" + keys.of(s) + "/index.m3u8",
                 s -> logos.find(s.name()).isPresent() ? root + "/logos/" + s.channelId() + keys.tokenQuery()
                         : DeviceLink.linked(request) ? null : engine.sourceLogo(s.channelId()).orElse(null));
     }
@@ -71,7 +72,7 @@ class PlayController {
     @GetMapping("/play/{key}/index.m3u8")
     ResponseEntity<byte[]> play(@PathVariable String key, @RequestParam(required = false) String q,
                                 HttpServletRequest request) throws IOException, InterruptedException {
-        var stream = keys.find(key);
+        var stream = keys.find(key).filter(s -> DeviceLink.allows(request, s.group()));
         if (stream.isEmpty()) return ResponseEntity.notFound().build();
         return answer(live.line(stream.get(), SMOOTH.equals(q)), request.getContextPath());
     }
@@ -80,7 +81,8 @@ class PlayController {
     @GetMapping("/live/{channel}/index.m3u8")
     ResponseEntity<byte[]> channel(@PathVariable String channel, @RequestParam(required = false) String q,
                                    HttpServletRequest request) throws IOException, InterruptedException {
-        var lines = engine.streams().stream().filter(s -> s.channelId().equals(channel)).toList();
+        var lines = engine.streams().stream()
+                .filter(s -> s.channelId().equals(channel) && DeviceLink.allows(request, s.group())).toList();
         if (lines.isEmpty()) return ResponseEntity.notFound().build();
         return answer(live.channel(lines, SMOOTH.equals(q)), request.getContextPath());
     }
@@ -112,9 +114,9 @@ class PlayController {
 
     /** RTSP, RTMP and non-HLS streams; the key selects a published stream, never an arbitrary URL. */
     @GetMapping("/hls/{key}/{file}")
-    ResponseEntity<FileSystemResource> hls(@PathVariable String key, @PathVariable String file)
-            throws IOException, InterruptedException {
-        var stream = keys.find(plain(key));
+    ResponseEntity<FileSystemResource> hls(@PathVariable String key, @PathVariable String file,
+                                           HttpServletRequest request) throws IOException, InterruptedException {
+        var stream = keys.find(plain(key)).filter(s -> DeviceLink.allows(request, s.group()));
         var segment = SEGMENT.matcher(file);
         boolean playlist = file.equals("index.m3u8");
         if (stream.isEmpty() || !(playlist || segment.matches())) {

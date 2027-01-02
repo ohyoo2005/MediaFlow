@@ -64,19 +64,23 @@ public final class ManagedConfigStore {
         var grants = new ArrayList<AuthorizationPolicy.Grant>();
         var sources = new ArrayList<IptvEngine.Source>();
         var channels = new ArrayList<ManagedConfig.Channel>();
+        var ignored = new ArrayList<String>();
         for (String line : lines.subList(1, lines.size() - 1)) {
             var p = line.split("\t", -1);
             switch (p[0]) {
                 case "grant" -> grants.add(new AuthorizationPolicy.Grant(p[1], p[2], p[3].isEmpty() ? null : p[3],
                         p[4], p[5].isEmpty() ? null : LocalDate.parse(p[5]), Boolean.parseBoolean(p[6])));
-                case "source" -> sources.add(new IptvEngine.Source(p[1], p[2], p[3]));
+                case "source" -> sources.add(new IptvEngine.Source(p[1], p[2], p[3],
+                        p.length > 4 && Boolean.parseBoolean(p[4])));
+                case "ignored" -> ignored.add(p[1]);
                 case "channel" -> channels.add(new ManagedConfig.Channel(p[1], p[2],
                         List.copyOf(Arrays.asList(p).subList(3, p.length))));
                 default -> throw new IllegalArgumentException("unknown line");
             }
         }
         long revision = Long.parseLong(lines.getFirst().substring(HEADER.length()));
-        return new ManagedConfig(revision, List.copyOf(grants), List.copyOf(sources), List.copyOf(channels));
+        return new ManagedConfig(revision, List.copyOf(grants), List.copyOf(sources), List.copyOf(channels),
+                List.copyOf(ignored));
     }
 
     public void save(ManagedConfig config) throws IOException {
@@ -85,12 +89,14 @@ public final class ManagedConfigStore {
             line(out, "grant", g.id(), g.host(), g.pathPrefix(), g.basis(),
                     g.validUntil() == null ? "" : g.validUntil().toString(), Boolean.toString(g.lan()));
         }
-        for (var s : config.sources()) line(out, "source", s.id(), s.location(), s.userAgent());
+        for (var s : config.sources()) line(out, "source", s.id(), s.location(), s.userAgent(),
+                Boolean.toString(s.follow()));
         for (var c : config.channels()) {
             var fields = new ArrayList<>(List.of("channel", c.group(), c.name()));
             fields.addAll(c.aliases());
             line(out, fields.toArray(String[]::new));
         }
+        for (var name : config.ignored()) line(out, "ignored", name);
         if (Files.exists(file) && read(file).isPresent()) AtomicFiles.backup(file);
         AtomicFiles.write(file, out.append(FOOTER).append('\n').toString());
     }

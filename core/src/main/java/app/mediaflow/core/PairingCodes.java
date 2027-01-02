@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -18,7 +19,7 @@ public final class PairingCodes {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public record Offer(String code, String name, DeviceRegistry.Scope scope, DeviceRegistry.Validity validity,
-                        Instant expires) {}
+                        List<String> groups, Instant expires) {}
 
     private final Clock clock;
     private final Map<String, Offer> pending = new LinkedHashMap<>();
@@ -28,14 +29,20 @@ public final class PairingCodes {
         this.clock = clock;
     }
 
-    public synchronized Offer offer(String name, DeviceRegistry.Scope scope, DeviceRegistry.Validity validity) {
+    public Offer offer(String name, DeviceRegistry.Scope scope, DeviceRegistry.Validity validity) {
+        return offer(name, scope, validity, List.of());
+    }
+
+    public synchronized Offer offer(String name, DeviceRegistry.Scope scope, DeviceRegistry.Validity validity,
+                                    List<String> groups) {
         String clean = DeviceRegistry.cleanName(name);
         if (pending.size() >= PENDING) pending.remove(pending.keySet().iterator().next());
         String code;
         do {
             code = "%06d".formatted(RANDOM.nextInt(1_000_000));
         } while (pending.containsKey(code));
-        var offer = new Offer(code, clean, scope, validity, clock.instant().plus(LIFETIME));
+        var offer = new Offer(code, clean, scope, validity,
+                groups == null ? List.of() : List.copyOf(groups), clock.instant().plus(LIFETIME));
         pending.put(code, offer);
         misses = 0;
         return offer;
