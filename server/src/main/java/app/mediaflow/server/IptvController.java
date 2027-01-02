@@ -40,6 +40,8 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 @RestController
 public class IptvController {
 
+    private static final String STAMP = "update-time";
+
     private final IptvEngine engine;
     private final Restreamer restreamer;
     private final StreamKeys keys;
@@ -99,7 +101,9 @@ public class IptvController {
 
     private static List<IptvEngine.Stream> perChannel(List<IptvEngine.Stream> streams) {
         var first = new LinkedHashMap<String, IptvEngine.Stream>();
-        streams.forEach(s -> first.putIfAbsent(s.channelId(), s));
+        // the time-stamp entry is not a channel the server can switch between
+        streams.stream().filter(s -> !s.channelId().equals(STAMP))
+                .forEach(s -> first.putIfAbsent(s.channelId(), s));
         return List.copyOf(first.values());
     }
 
@@ -132,7 +136,7 @@ public class IptvController {
         String time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(ZoneId.systemDefault()).format(report.finishedAt());
         var all = new ArrayList<IptvEngine.Stream>();
-        all.add(new IptvEngine.Stream("update-time", "更新时间", time, streams.getFirst().url()));
+        all.add(new IptvEngine.Stream(STAMP, "更新时间", time, streams.getFirst().url()));
         all.addAll(streams);
         return all;
     }
@@ -140,9 +144,12 @@ public class IptvController {
     /** Own directory first, then the configured template, then what an authorized source announced. */
     private Function<IptvEngine.Stream, String> logoUrl() {
         String base = base();
+        boolean linked = DeviceLink.current();
         var cache = new HashMap<String, String>();
         return stream -> cache.computeIfAbsent(stream.channelId(), id -> {
             if (logos.find(stream.name()).isPresent()) return base + "/logos/" + id + keys.tokenQuery();
+            // an outside address may carry the provider's credentials, and revoking cannot take it back
+            if (linked) return null;
             if (!properties.logoUrlTemplate().isEmpty()) {
                 return properties.logoUrlTemplate().replace("{name}",
                         URLEncoder.encode(stream.name(), StandardCharsets.UTF_8).replace("+", "%20"));

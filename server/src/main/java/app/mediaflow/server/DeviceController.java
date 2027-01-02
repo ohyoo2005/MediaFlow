@@ -17,6 +17,8 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -54,6 +56,7 @@ class DeviceController {
                 int refreshSeconds) {}
 
     private static final int REFRESH_SECONDS = 900;
+    private static final Logger log = LoggerFactory.getLogger(DeviceController.class);
 
     private final DeviceRegistry devices;
     private final PairingCodes codes;
@@ -119,7 +122,7 @@ class DeviceController {
     @PutMapping("/api/v1/devices/settings")
     View settings(@RequestBody Settings wanted, HttpServletRequest request) throws IOException {
         devices.setRequirePairing(wanted.requirePairing());
-        audit.record(request.getRemoteAddr(), "device.require-pairing", Boolean.toString(wanted.requirePairing()));
+        audit(request.getRemoteAddr(), "device.require-pairing", Boolean.toString(wanted.requirePairing()));
         return list();
     }
 
@@ -179,12 +182,21 @@ class DeviceController {
         return value;
     }
 
-    private void note(HttpServletRequest request, String action, Device device) throws IOException {
+    private void note(HttpServletRequest request, String action, Device device) {
         note(request.getRemoteAddr(), action, device);
     }
 
-    private void note(String actor, String action, Device device) throws IOException {
-        audit.record(actor, action, device.name() + " (" + device.id() + ", " + device.scope() + ")");
+    private void note(String actor, String action, Device device) {
+        audit(actor, action, device.name() + " (" + device.id() + ", " + device.scope() + ")");
+    }
+
+    /** The change is already saved: failing the request now would tell the caller that nothing happened. */
+    private void audit(String actor, String action, String detail) {
+        try {
+            audit.record(actor, action, detail);
+        } catch (IOException e) {
+            log.warn("audit record not written for {}: {}", action, e.getMessage());
+        }
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -13,10 +13,12 @@ public final class MediaAccess {
      */
     public static int decide(boolean playlist, boolean linked, boolean tokenSet, boolean tokenMatches,
                              boolean privateClient, boolean loopback, boolean pairingRequired) {
-        if (linked || pairingRequired && loopback) return 0;
-        if (playlist && tokenSet) return tokenMatches ? 0 : 401;
-        if (pairingRequired) return 401;
+        if (linked) return 0;
+        // a configured token is a credential of its own: checked before any exemption, honoured when closed.
+        // Stream addresses are derived from it, so knowing one is knowing what only its holder was given.
+        if (tokenSet) return !playlist || tokenMatches ? 0 : 401;
+        if (pairingRequired) return loopback ? 0 : 401;
         // without any credential nothing is given to the internet, however the port became reachable
-        return tokenSet || privateClient ? 0 : 403;
+        return privateClient ? 0 : 403;
     }
 }

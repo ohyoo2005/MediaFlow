@@ -167,8 +167,13 @@ class AccessTest {
     @Test
     void guessingBurnsAllPendingCodesAndTheyDoNotPileUp() {
         var codes = new PairingCodes(clock);
+        // old mistakes do not count against a new code, and one address cannot reach the limit in time
+        for (int i = 0; i < 99; i++) codes.redeem("wrong");
+        var kept = codes.offer("tv", Scope.PLAY, Validity.YEAR);
+        for (int i = 0; i < 50; i++) codes.redeem("wrong");
+        assertTrue(codes.redeem(kept.code()).isPresent());
         var offer = codes.offer("tv", Scope.PLAY, Validity.YEAR);
-        for (int i = 0; i < 10; i++) codes.redeem("wrong");
+        for (int i = 0; i < 100; i++) codes.redeem("wrong");
         assertTrue(codes.redeem(offer.code()).isEmpty());
         var first = codes.offer("a", Scope.PLAY, Validity.DAY);
         for (int i = 0; i < 5; i++) codes.offer("b", Scope.PLAY, Validity.DAY);
@@ -202,6 +207,10 @@ class AccessTest {
         assertEquals(0, MediaAccess.decide(false, false, true, false, false, false, false));
         assertEquals(403, MediaAccess.decide(false, false, false, false, false, false, false));
         assertEquals(401, MediaAccess.decide(false, false, false, false, true, false, true));
+        // closing anonymous access never opens what the token already closed, and token holders keep playing
+        assertEquals(401, MediaAccess.decide(true, false, true, false, true, true, true));
+        assertEquals(0, MediaAccess.decide(true, false, true, true, false, false, true));
+        assertEquals(0, MediaAccess.decide(false, false, true, false, false, false, true));
     }
 
     @Test

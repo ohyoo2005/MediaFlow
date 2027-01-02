@@ -381,6 +381,9 @@ class ServerIntegrationTest {
         assertEquals(200, send("GET", "/api/v1/status", token).statusCode());
         assertEquals(200, send("GET", "/api/v1/health/report", token).statusCode());
         assertEquals(401, send("GET", "/api/v1/config", token).statusCode());
+        // a monitor asking for too much, however often, never locks the owner out
+        for (int i = 0; i < 11; i++) send("GET", "/api/v1/system", token);
+        assertEquals(200, send("GET", "/api/v1/status", ADMIN).statusCode());
         assertTrue(send("GET", "/.well-known/mediaflow.json", null).body().contains("\"pairing\""));
     }
 }

@@ -48,7 +48,7 @@ class DeviceFilter extends OncePerRequestFilter {
         if (!path.startsWith(DeviceLink.PREFIX)) {
             if (path.equals(PAIR) && !secure) {
                 response.sendError(HttpServletResponse.SC_FORBIDDEN);
-            } else if (!within(response, client, path, address.isLoopbackAddress())) {
+            } else if (!within(response, client, path, DeviceLink.fromThisMachine(request))) {
                 return;
             } else {
                 chain.doFilter(request, response);
@@ -58,17 +58,19 @@ class DeviceFilter extends OncePerRequestFilter {
         int slash = path.indexOf('/', DeviceLink.PREFIX.length());
         String ticket = slash < 0 ? "" : path.substring(DeviceLink.PREFIX.length(), slash);
         String inner = slash < 0 ? "" : path.substring(slash);
-        if (throttle.blocked(client)) {
-            response.sendError(429);
-            return;
-        }
         // a link crosses the internet only under TLS: anyone who reads it can use it
         if (!secure) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
         var device = devices.verify(ticket).filter(d -> d.scope() == DeviceRegistry.Scope.PLAY);
+        // only failures are throttled: a revoked television must not lock out the others behind its address
         if (device.isEmpty()) {
+            if (throttle.blocked(client)) {
+                response.setHeader("Retry-After", "60");
+                response.sendError(429);
+                return;
+            }
             throttle.failed(client);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return;
