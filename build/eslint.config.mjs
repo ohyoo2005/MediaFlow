@@ -4,7 +4,7 @@ import globals from 'globals';
 export default [
   {
     files: ['**/*.js'],
-    languageOptions: { sourceType: 'script', globals: { ...globals.browser, Hls: 'readonly' } },
+    languageOptions: { sourceType: 'script', globals: { ...globals.browser, Hls: 'readonly', qrcode: 'readonly' } },
     rules: { 'no-undef': 'error', 'no-unused-vars': ['error', { caughtErrors: 'none' }] },
   },
 ];

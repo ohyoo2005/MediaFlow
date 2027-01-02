@@ -17,6 +17,7 @@
 | `server/` | Spring Boot、HTTP 接口、网页，见 [server/AGENTS.md](server/AGENTS.md) |
 | `ci/` | 应用包构建与端到端测试脚本 |
 | `build/` | 静态检查规则 |
+| `docs/INTEGRATION.md` | 客户端与代理的接入契约；改接入行为时同步更新它和 `ci/client_example.py` |
 | `deploy/` | Caddy 配置、图标、第三方声明 |
 | `docs/` | 架构、运维、路线图、各里程碑规格 |
 

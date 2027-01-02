@@ -6,7 +6,7 @@ Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址
 ## 快速开始
 
 ### 应用包（推荐，不需要安装任何东西）
-1. 从 [Releases](https://github.com/ohyoo2005/MediaFlow/releases) 下载对应系统的包（已含 Java 运行时与 FFmpeg）。
+1. 从 本仓库的 Releases 页面 下载对应系统的包（已含 Java 运行时与 FFmpeg）。
 2. 解压后启动：Windows 运行 `MediaFlow\MediaFlow.exe`；macOS 打开 `MediaFlow.app`（Apple 芯片）；Linux 运行 `MediaFlow/bin/MediaFlow`。
 3. 第一次打开按向导完成：填写直播列表 → 确认你有权播放的主机 → 是否开机自启。之后无需再操作。
 
@@ -52,6 +52,12 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 
 默认不启用 HTTPS，此时 8080 端口是明文 HTTP，只适合可信的家庭内网。
 不配置授权清单时播放列表为空，这是预期行为。
+
+## 接入其他设备
+- 家里内网：播放软件里填播放列表地址即可。
+- 在外面、给客人、给应用用：管理页面“设备”→ 添加设备，扫码、复制链接，或用 6 位配对码。链接有有效期，可随时重置或吊销。
+- 需要注意的事（来源失效、授权或设备到期、磁盘、证书、地址变化）会自动列在概览页顶部。
+- 开发客户端或接入监控代理：见 [接入指南](docs/INTEGRATION.md)。
 
 ## 接口
 完整定义见 `/openapi.yaml`。

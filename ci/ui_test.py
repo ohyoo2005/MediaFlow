@@ -62,6 +62,32 @@ def settings_are_validated_and_kept(page):
     expect(page.locator("#settings [name=refreshHours]")).to_have_value("12")
 
 
+def a_device_gets_a_link_and_loses_it(page, base):
+    page.click("#tab-devices")
+    page.click("#new-device")
+    page.fill("#add-device [name=name]", "ui phone")
+    page.click("#add-device [type=submit]")
+    expect(page.locator("#access-qr")).to_be_visible()
+    shown = page.locator("#access-links code").nth(1).inner_text()
+    # the link may name another of this machine's addresses: keep the one the test can reach
+    link = base + "/sub/" + shown.split("/sub/")[1]
+    no_sideways_scroll(page, "device link")
+    page.click("#dlg-access button.primary")
+
+    player = page.context.browser.new_page()
+    refused = []
+    player.on("console", lambda m: "Content Security Policy" in m.text and refused.append(m.text))
+    player.goto(link)
+    expect(player.locator("#channel-list")).to_be_visible()
+    assert not refused, refused
+
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#devices tr", has_text="ui phone").get_by_role("button", name="吊销 ui phone").click()
+    expect(page.locator("#devices")).not_to_contain_text("ui phone")
+    assert player.goto(link.replace("player/index.html", "playlist.m3u")).status == 401
+    player.close()
+
+
 CHOSEN = "browser-password-1"
 
 
@@ -173,6 +199,7 @@ def run(base, token):
         expect(page.locator("#message")).to_contain_text("已保存")
         expect(page.locator("#channels")).not_to_contain_text(HOSTILE)
         settings_are_validated_and_kept(page)
+        a_device_gets_a_link_and_loses_it(page, base)
 
         # the tray icon opens the page with the token in the fragment, which must not stay in the address bar
         other = browser.new_page()

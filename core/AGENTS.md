@@ -7,6 +7,7 @@
 - 流水线：`SourceParser` → `ChannelCatalog` → `Prober` → `Selection` → `Exporter`，由 `IptvEngine` 编排
 - 持久化：`AtomicFiles`、`ManagedConfigStore`、`SettingsStore`、`RunStore`、`AuditLog`
 - 播放：`PlaybackProxy`（HLS 同源代理）、`Restreamer`（ffmpeg 转封装/转码）
+- 接入：`DeviceRegistry`、`PairingCodes`、`RateLimiter`、`MediaAccess`；自检 `Advisor`、`AddressMemory`
 - 桌面：`AppData`、`Autostart`、`BundledTools`、`Desktop`、`Importer`
 
 ## 规则

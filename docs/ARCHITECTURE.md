@@ -14,6 +14,9 @@
 ## 播放
 内置播放器只读 `/player/playlist.m3u`，其中地址是不可伪造的标识（`/play/{key}`）。HLS 由 `PlaybackProxy` 改写后同源转发，每个上游请求重新授权，加密流拒绝；其他 HTTP 流经本机回环地址交给 ffmpeg 转封装。
 
+## 接入
+`HttpsFilter` → `DeviceFilter`（限速、验证设备链接并把它计入 context path）→ `AccessFilter`（管理鉴权、`MediaAccess` 判定）→ 控制器。
+
 ## 应用包
 `ci/package.py` 用 jpackage 生成自带运行时的程序目录，FFmpeg 放在 `app/ffmpeg/`，由 `BundledTools` 查找。数据在用户目录（`AppData`），与程序分离。
 
