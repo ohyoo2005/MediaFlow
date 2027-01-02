@@ -64,7 +64,7 @@ class PlayController {
         String guide = jobs.epg() == null ? null : root + "/epg.xml" + keys.tokenQuery();
         return Playlists.m3u(engine.streams(), guide, s -> root + "/play/" + keys.of(s) + "/index.m3u8",
                 s -> logos.find(s.name()).isPresent() ? root + "/logos/" + s.channelId() + keys.tokenQuery()
-                        : engine.sourceLogo(s.channelId()).orElse(null));
+                        : DeviceLink.linked(request) ? null : engine.sourceLogo(s.channelId()).orElse(null));
     }
 
     /** One line of a channel; the built-in player does its own switching between them. */

@@ -14,6 +14,7 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -86,9 +87,10 @@ public class AccessFilter extends OncePerRequestFilter {
             var client = InetAddress.getByName(request.getRemoteAddr());
             refused = MediaAccess.decide(isPlaylist(path), DeviceLink.linked(request), !playlistToken.isEmpty(),
                     matches(request.getParameter("token"), playlistToken), Networks.isPrivate(client),
-                    client.isLoopbackAddress(), devices.requirePairing());
+                    DeviceLink.fromThisMachine(request), devices.requirePairing());
         }
         if (refused != 0) {
+            if (refused == 429) response.setHeader("Retry-After", "60");
             response.sendError(refused);
             return;
         }
@@ -104,13 +106,17 @@ public class AccessFilter extends OncePerRequestFilter {
     /** @return the status to answer with, or 0 to let the request through */
     private int refusal(HttpServletRequest request, String path) throws IOException {
         if (!credential.enabled()) {
-            return InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
-                    ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
+            return DeviceLink.fromThisMachine(request) ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
         }
         String client = request.getRemoteAddr();
-        if (throttle.blocked(client)) return 429;
         String header = request.getHeader("Authorization");
-        if (header != null && header.startsWith(BEARER) && monitors(request, path, header)) return 0;
+        // a genuine device token is never a password guess, whatever it asks for
+        var device = header != null && header.startsWith(BEARER)
+                ? devices.verify(header.substring(BEARER.length())) : Optional.<DeviceRegistry.Device>empty();
+        if (device.isPresent()) {
+            return monitors(request, path, device.get()) ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
+        }
+        if (throttle.blocked(client)) return 429;
         if (header != null && header.startsWith(BEARER) && credential.matches(header.substring(BEARER.length()))) {
             return credential.initialPassword().isPresent() && !neededToReplaceIt(request.getMethod(), path)
                     ? PASSWORD_MUST_CHANGE : 0;
@@ -119,13 +125,13 @@ public class AccessFilter extends OncePerRequestFilter {
         return HttpServletResponse.SC_UNAUTHORIZED;
     }
 
-    private boolean monitors(HttpServletRequest request, String path, String header) throws IOException {
+    private static boolean monitors(HttpServletRequest request, String path, DeviceRegistry.Device device)
+            throws IOException {
         boolean readable = request.getMethod().equals("GET")
                 && (MONITORED.contains(path) || path.startsWith("/api/v1/runs/"));
         boolean protectedPath = request.isSecure()
                 || Networks.isPrivate(InetAddress.getByName(request.getRemoteAddr()));
-        return readable && protectedPath && devices.verify(header.substring(BEARER.length()))
-                .filter(d -> d.scope() == DeviceRegistry.Scope.MONITOR).isPresent();
+        return readable && protectedPath && device.scope() == DeviceRegistry.Scope.MONITOR;
     }
 
     private static boolean neededToReplaceIt(String method, String path) {

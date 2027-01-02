@@ -13,7 +13,8 @@ public final class PairingCodes {
 
     private static final Duration LIFETIME = Duration.ofMinutes(10);
     private static final int PENDING = 5;
-    private static final int GUESSES = 10;
+    /** Far more than one address can try in a code's lifetime, far too few to find one of five in a million. */
+    private static final int GUESSES = 100;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public record Offer(String code, String name, DeviceRegistry.Scope scope, DeviceRegistry.Validity validity,
@@ -36,6 +37,7 @@ public final class PairingCodes {
         } while (pending.containsKey(code));
         var offer = new Offer(code, clean, scope, validity, clock.instant().plus(LIFETIME));
         pending.put(code, offer);
+        misses = 0;
         return offer;
     }
 

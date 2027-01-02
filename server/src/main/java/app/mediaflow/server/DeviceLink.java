@@ -1,6 +1,8 @@
 package app.mediaflow.server;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -12,6 +14,15 @@ final class DeviceLink {
     static final String DEVICE = "mediaflow.device";
 
     private DeviceLink() {}
+
+    /**
+     * Typed on this machine itself. A proxy on the same host also connects over loopback, and one that is not
+     * configured to pass the client address must not make the whole internet look local.
+     */
+    static boolean fromThisMachine(HttpServletRequest request) throws UnknownHostException {
+        return InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()
+                && request.getHeader("X-Forwarded-For") == null && request.getHeader("Forwarded") == null;
+    }
 
     static boolean linked(HttpServletRequest request) {
         return request.getAttribute(DEVICE) != null;
