@@ -2,7 +2,7 @@
 from playwright.sync_api import expect, sync_playwright
 
 HOSTILE = "<img src=x onerror=window.pwned=1>"
-TABS = ["overview", "grants", "sources", "channels", "records", "settings"]
+TABS = ["overview", "grants", "sources", "channels", "devices", "records", "settings"]
 
 
 def no_sideways_scroll(page, where):
@@ -115,16 +115,13 @@ def first_run(base, token, listing):
         page.click("#step-1 [type=submit]")
         expect(page.locator("#step-2")).to_be_visible()
         no_sideways_scroll(page, "wizard step 2")
+        page.check("#confirm")
         page.fill("#basis", "browser test")
-        # the list address is the only host here, named by the owner, so the check may start at once
         page.click("#step-2 [type=submit]")
+        # nothing is picked by hand: what works is taken over
         expect(page.locator("#step-3")).to_be_visible()
-        expect(page.locator("#check-summary")).to_contain_text("可访问 1 个", timeout=30_000)
-        expect(page.locator("#results input").first).to_be_checked()
+        expect(page.locator("#check-summary")).to_contain_text("新收录 1 个频道", timeout=60_000)
         no_sideways_scroll(page, "wizard step 3")
-        page.click("#add")
-        expect(page.locator("#step-4")).to_be_visible()
-        no_sideways_scroll(page, "wizard step 4")
 
         with page.context.expect_page() as opened:
             page.click("#done-player")
@@ -194,7 +191,7 @@ def run(base, token):
         expect(page.locator("#sources")).not_to_contain_text("passwd")
 
         page.click("#tab-channels")
-        page.locator("#channels tr", has_text=HOSTILE).get_by_role("button").click()
+        page.locator("#channels tr", has_text=HOSTILE).get_by_role("button", name="删除").click()
         page.click("#save")
         expect(page.locator("#message")).to_contain_text("已保存")
         expect(page.locator("#channels")).not_to_contain_text(HOSTILE)

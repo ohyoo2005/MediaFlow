@@ -232,3 +232,6 @@ input[type=search] { margin-bottom: 0; }
 #access-qr { display: block; margin: 0 auto 1rem; max-width: 100%; border-radius: 4px; }
 td.row-action { white-space: nowrap; }
 .addresses li > button { display: block; margin-top: .25rem; }
+.pages { justify-content: flex-end; }
+.pages input[type=number] { width: 72px; }
+details summary { cursor: pointer; margin: 8px 0; }

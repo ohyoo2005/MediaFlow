@@ -146,21 +146,26 @@ paths:
         '400': {description: no channels, refused address or too large}
         '401': {description: missing or wrong token}
         '502': {description: the list could not be read}
-  /api/v1/import/check:
-    post:
-      summary: Try a list's channels with the hosts named by the owner ({location, channels, hosts, basis})
-      responses:
-        '202': {description: started}
-        '400': {description: nothing that may be checked}
-        '409': {description: a check is already running}
+  /api/v1/sources/{id}/channels:
     get:
-      summary: Progress and results from position "from" on
+      summary: Names of the channels that removing this source would remove with it
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
       responses:
         '200': {description: OK}
-    delete:
-      summary: Stop the check and keep what was found
+        '401': {description: missing or wrong token}
+  /api/v1/groups:
+    get:
+      summary: Every channel group, in list order
       responses:
         '200': {description: OK}
+        '401': {description: missing or wrong token}
+  /api/v1/groups/rename:
+    post:
+      summary: Rename a group of added channels ({from, to}); device restrictions follow
+      responses:
+        '200': {description: the new configuration}
+        '400': {description: no added channel is in that group or the name is invalid}
+        '401': {description: missing or wrong token}
   /api/v1/refresh:
     post:
       summary: Start a refresh (202, or 409 while one runs)
@@ -197,7 +202,7 @@ paths:
       responses:
         '200': {description: '{requirePairing, devices[]}'}
     post:
-      summary: Give a device a link ({name, scope PLAY|MONITOR, validity DAY|WEEK|YEAR|ONGOING})
+      summary: Give a device a link ({name, scope PLAY|MONITOR, validity DAY|WEEK|YEAR|ONGOING, groups[] optional: empty means all})
       responses:
         '200': {description: '{id, name, expires, token, links[]}'}
         '400': {description: bad name, missing field or 50 devices already}
@@ -223,6 +228,13 @@ paths:
         '200': {description: OK}
         '404': {description: no such device}
   /api/v1/devices/{id}:
+    put:
+      summary: Limit what a device may watch ({groups[]}, empty means all); its link stays
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: the device list}
+        '400': {description: groups missing or invalid}
+        '404': {description: no such device}
     delete:
       summary: Revoke a device
       parameters: [{name: id, in: path, required: true, schema: {type: string}}]

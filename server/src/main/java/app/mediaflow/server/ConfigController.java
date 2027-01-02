@@ -1,5 +1,9 @@
 package app.mediaflow.server;
 
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import app.mediaflow.core.DeviceRegistry;
+import app.mediaflow.core.ChannelCatalog;
 import app.mediaflow.core.AdminCredential;
 import app.mediaflow.core.AuditLog;
 import app.mediaflow.core.AuthorizationPolicy;
@@ -30,7 +34,9 @@ public class ConfigController {
 
     record GrantDto(String id, String host, String pathPrefix, String basis, LocalDate validUntil, Boolean lan) {}
 
-    record SourceDto(String id, String location, String userAgent) {}
+    record SourceDto(String id, String location, String userAgent, Boolean follow) {}
+
+    record Rename(String from, String to) {}
 
     record ChannelDto(String group, String name, List<String> aliases) {}
 
@@ -47,7 +53,13 @@ public class ConfigController {
     private final MediaFlowProperties properties;
     private final AdminCredential credential;
 
-    ConfigController(ConfigService config, AuditLog audit, MediaFlowProperties properties, AdminCredential credential) {
+    private final ChannelCatalog catalog;
+    private final DeviceRegistry devices;
+
+    ConfigController(ConfigService config, AuditLog audit, MediaFlowProperties properties, AdminCredential credential,
+                     ChannelCatalog catalog, DeviceRegistry devices) {
+        this.catalog = catalog;
+        this.devices = devices;
         this.config = config;
         this.audit = audit;
         this.properties = properties;
@@ -72,10 +84,33 @@ public class ConfigController {
                         g.pathPrefix() == null || g.pathPrefix().isEmpty() ? null : g.pathPrefix(), g.basis(),
                         g.validUntil(), Boolean.TRUE.equals(g.lan()))).toList(),
                 body.sources().stream().map(s -> new IptvEngine.Source(s.id(), s.location(),
-                        s.userAgent() == null ? "" : s.userAgent())).toList(),
+                        s.userAgent() == null ? "" : s.userAgent(), Boolean.TRUE.equals(s.follow()))).toList(),
                 body.channels().stream().map(c -> new ManagedConfig.Channel(c.group(), c.name(),
                         c.aliases() == null ? List.of() : c.aliases())).toList());
         return view(config.update(proposed, request.getRemoteAddr()));
+    }
+
+    /** The channels that removing this source would remove with it. */
+    @GetMapping("/api/v1/sources/{id}/channels")
+    List<String> exclusive(@PathVariable String id) {
+        requireToken();
+        return config.exclusiveTo(id);
+    }
+
+    /** Every group there is, including those of the configuration file, in list order. */
+    @GetMapping("/api/v1/groups")
+    List<String> groups() {
+        requireToken();
+        return catalog.all().stream().map(ChannelCatalog.Channel::group).distinct().toList();
+    }
+
+    @PostMapping("/api/v1/groups/rename")
+    ConfigView rename(@RequestBody Rename body, HttpServletRequest request) throws IOException {
+        requireToken();
+        if (body.from() == null || body.to() == null) throw new IllegalArgumentException("from and to are required");
+        var next = config.renameGroup(body.from(), body.to().strip(), request.getRemoteAddr());
+        devices.renameGroup(body.from(), body.to().strip());
+        return view(next);
     }
 
     @GetMapping("/api/v1/audit")
@@ -99,7 +134,8 @@ public class ConfigController {
         return new ConfigView(current.revision(),
                 current.grants().stream().map(g -> new GrantDto(g.id(), g.host(), g.pathPrefix(), g.basis(),
                         g.validUntil(), g.lan())).toList(),
-                current.sources().stream().map(s -> new SourceDto(s.id(), s.location(), s.userAgent())).toList(),
+                current.sources().stream().map(s -> new SourceDto(s.id(), s.location(), s.userAgent(), s.follow()))
+                        .toList(),
                 current.channels().stream().map(c -> new ChannelDto(c.group(), c.name(), c.aliases())).toList(),
                 config.status().name(), file);
     }

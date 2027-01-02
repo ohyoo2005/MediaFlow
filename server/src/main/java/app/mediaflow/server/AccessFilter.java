@@ -80,7 +80,8 @@ public class AccessFilter extends OncePerRequestFilter {
             boolean upload = request.getMethod().equals("POST") && path.startsWith("/api/v1/import/");
             int limit = upload ? UPLOAD_LIMIT : path.equals("/api/v1/config") ? CONFIG_LIMIT : BODY_LIMIT;
             boolean bounded = upload || request.getMethod().equals("PUT")
-                    || path.startsWith("/api/v1/devices") && request.getMethod().equals("POST")
+                    || (path.startsWith("/api/v1/devices") || path.startsWith("/api/v1/groups"))
+                            && request.getMethod().equals("POST")
                     && !path.endsWith("/reset");
             if (refused == 0 && bounded) refused = oversized(request, limit);
         } else if (isPlaylist(path) || isStream(path)) {

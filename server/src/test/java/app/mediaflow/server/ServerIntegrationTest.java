@@ -1,5 +1,6 @@
 package app.mediaflow.server;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -270,22 +271,35 @@ class ServerIntegrationTest {
     }
 
     @Test
-    void m11_aListIsCheckedBeforeItIsAdded() throws Exception {
-        String line = "Demo,http://127.0.0.1:" + origin.getAddress().getPort() + "/live.ts\\n";
-        var preview = post("/api/v1/import/preview", "{\"content\":\"" + line + "\",\"lan\":false}");
-        String location = preview.body().replaceAll(".*\"location\":\"([^\"]+)\".*", "$1");
-        assertEquals(400, post("/api/v1/import/check", "{\"location\":\"" + location + "\"}").statusCode());
-        var started = post("/api/v1/import/check", "{\"location\":\"" + location
-                + "\",\"hosts\":[{\"host\":\"127.0.0.1\",\"lan\":true}],\"basis\":\"test\"}");
-        assertEquals(202, started.statusCode(), started.body());
-        String progress = "";
+    void m13_aRestrictedDeviceSeesOnlyItsGroupsAndGroupsCanBeListed() throws Exception {
+        assertTrue(send("GET", "/api/v1/groups", ADMIN).body().contains("\"g\""));
+        assertEquals(401, send("GET", "/api/v1/groups", null).statusCode());
+        assertEquals(400, post("/api/v1/groups/rename", "{\"from\":\"absent\",\"to\":\"x\"}").statusCode());
+        var created = post("/api/v1/devices",
+                "{\"name\":\"kids\",\"scope\":\"PLAY\",\"validity\":\"DAY\",\"groups\":[\"cartoons\"]}");
+        assertEquals(200, created.statusCode(), created.body());
+        String id = created.body().replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        String ticket = created.body().replaceAll(".*\"token\":\"([^\"]+)\".*", "$1");
+        String playlist = "/sub/" + ticket + "/playlist.m3u";
+        send("POST", "/api/v1/refresh", ADMIN); // 409 when another test's run is still going, which serves too
+        String open = "";
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-        while (!progress.contains("\"running\":false") && System.nanoTime() < deadline) {
+        while (!open.contains("/live/") && System.nanoTime() < deadline) {
             Thread.sleep(200);
-            progress = send("GET", "/api/v1/import/check", ADMIN).body();
+            open = send("GET", "/playlist.m3u?mode=auto&token=" + PLAYLIST, null).body();
         }
-        assertTrue(progress.contains("\"ok\":true"), progress);
-        assertEquals(200, send("DELETE", "/api/v1/import/check", ADMIN).statusCode());
+        String live = open.lines().filter(l -> l.contains("/live/")).findFirst().orElseThrow();
+        String channel = live.substring(live.indexOf("/live/"), live.indexOf('?') < 0 ? live.length()
+                : live.indexOf('?'));
+        assertFalse(send("GET", playlist, null).body().contains("#EXTINF"));
+        assertEquals(404, send("GET", "/sub/" + ticket + channel, null).statusCode());
+        assertEquals(200, put("/api/v1/devices/" + id, "{\"groups\":[\"g\"]}").statusCode());
+        assertTrue(send("GET", playlist, null).body().contains(",Demo"));
+        assertTrue(send("GET", "/sub/" + ticket + channel, null).statusCode() != 404);
+        assertEquals(200, put("/api/v1/devices/" + id, "{\"groups\":[]}").statusCode());
+        assertEquals(400, put("/api/v1/devices/" + id, "{}").statusCode());
+        assertEquals(404, put("/api/v1/devices/nobody", "{\"groups\":[]}").statusCode());
+        assertEquals(204, send("DELETE", "/api/v1/devices/" + id, ADMIN).statusCode());
     }
 
     @Test

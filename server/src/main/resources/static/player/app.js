@@ -400,7 +400,7 @@ async function loadPlaylist(p) {
     const text = await fetchText(p.url);
     const raw = parseM3U(text);
     const guide = /x-tvg-url="(\/(?!\/)[^"]*)"/.exec(text);
-    const entry = { raw, guide: guide ? guide[1] : '' };
+    const entry = { raw, guide: guide ? guide[1] : '', text };
     idbSet(key, entry);
     plStatus[p.id] = { n: raw.length };
     return entry;
@@ -421,6 +421,47 @@ async function loadAll() {
   guideUrl = data.guide;
   rebuild();
   if (!channels.length) setListMsg(plStatus[playlists[0].id].err || '还没有频道。请到管理页面添加信号源并刷新。');
+}
+
+/* What the management page changes shows up here without reloading: the list is read again now and
+   then, when the page is looked at again and when the network comes back. */
+const SYNC_EVERY = 30000;
+let syncing = false;
+
+async function sync() {
+  const p = playlists[0];
+  if (syncing || document.hidden) return;
+  syncing = true;
+  const my = loadToken;
+  try {
+    const known = plData[p.id] && plData[p.id].text;
+    const text = await fetchText(p.url);
+    if (my !== loadToken || text === known) return;
+    await loadAll();
+    follow();
+  } catch (err) {
+    Logger.warn('PLAYLIST', 'sync failed', err); // the list on screen stays
+  } finally {
+    syncing = false;
+  }
+}
+
+/** The playing channel in the new list; playback itself is left alone. */
+function follow() {
+  if (!cur) return;
+  const next = (curStream && byUrl.get(curStream.url)) || channels.find(c => c.name === cur.name);
+  if (!next) return setNote('当前频道已从列表中移除。');
+  cur = next;
+  populateStreamSelect();
+  updateFavBtn();
+  markActive();
+  if (statusEl.classList.contains('error')) retune();
+}
+
+/** Tunes in again: after a long pause or an outage the old position no longer exists. */
+function retune() {
+  if (!cur) return;
+  play(cur, { prefer: curStream && curStream.url, record: false, auto: true });
 }
 
 /** Re-resolve metadata and re-merge every enabled playlist from the cached raw entries. */
@@ -728,6 +769,9 @@ function flashName() {
    Playback engine (hls.js / native HLS, automatic fallback between streams)
    ===================================================================== */
 let hls = null, run = 0, attempt = 0, cur = null, curStream = null;
+const RETRY_AFTER = [10000, 30000, 60000];
+const STALE_AFTER = 20000; // a live stream paused longer than this is no longer there
+let retries = 0, pausedAt = 0;
 let tried = new Set(), opts = {}, failInfo = { total: 0, geo: 0, last: null };
 let timer = null, playing = false, runPlayed = false, recordPending = false;
 let smoothNow = false, plainRetried = false, stallTimer = 0, recoveries = 0, netRetries = 0, skipChain = 0, bitrate = 0, ignoreVol = false;
@@ -901,7 +945,7 @@ function play(ch, o = {}) {
   cur = ch; opts = o; smoothNow = settings.smooth; plainRetried = false;
   tried = new Set(); failInfo = { total: 0, geo: 0, last: null };
   runPlayed = false; recordPending = o.record !== false;
-  if (!o.auto) skipChain = 0;
+  if (!o.auto) { skipChain = 0; retries = 0; }
   store.set('last', slim(ch));
 
   $('now-name').textContent = ch.name;
@@ -960,7 +1004,7 @@ function startStream(r, stream) {
   const source = smoothNow ? stream.url + (stream.url.includes('?') ? '&' : '?') + 'q=smooth' : stream.url;
   clearTimeout(stallTimer);
 
-  curStream = stream; bitrate = 0; playing = false; recoveries = 0; netRetries = 0;
+  curStream = stream; bitrate = 0; playing = false; recoveries = 0; netRetries = 0; pausedAt = 0;
   updateEpg();
   clearTimeout(timer);
   teardown();
@@ -1040,6 +1084,10 @@ function failAll(r) {
   updateDetails();
   Logger.error('PLAYER', 'All streams failed for ' + cur.name);
   const c = cur;
+  // a short outage heals by itself: try again a few times, ever more slowly
+  if (!settings.autoSkip && retries < RETRY_AFTER.length) {
+    setTimeout(() => { if (r === run && cur && statusEl.classList.contains(allGeo ? 'geo' : 'error')) retune(); }, RETRY_AFTER[retries++]);
+  }
   if (!runPlayed) markDead(c, allGeo ? 'geo' : last.kind);
   if (settings.autoSkip && skipChain < 10) {
     skipChain++;
@@ -1062,7 +1110,7 @@ on('dblclick', e => { e.preventDefault(); toggleFs(); });
 on('playing', () => {
   if (!curStream) return;
   clearTimeout(timer);
-  playing = true; runPlayed = true; skipChain = 0;
+  playing = true; runPlayed = true; skipChain = 0; retries = 0;
   clearTimeout(stallTimer);
   setStatus('', '');                    // no “playing” message: the picture says it
   updateDetails();
@@ -1075,7 +1123,15 @@ on('playing', () => {
   if (recordPending) { recordPending = false; addHistory(cur, curStream.url); pushRecent(cur); }
   markActive();
 });
-on('pause', () => clearTimeout(stallTimer));   // paused by the viewer is not stalled
+on('pause', () => {
+  clearTimeout(stallTimer);                     // paused by the viewer is not stalled
+  if (playing) pausedAt = Date.now();
+});
+on('play', () => {
+  const long = pausedAt && Date.now() - pausedAt > STALE_AFTER;
+  pausedAt = 0;
+  if (long) retune();
+});
 on('waiting', () => {
   if (!playing) return;
   setStatus('loading', '缓冲中…');
@@ -1630,6 +1686,9 @@ updateNav();
 updateFavBtn();
 updateCount();
 render();
+setInterval(sync, SYNC_EVERY);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+addEventListener('online', () => sync().then(() => { if (statusEl.classList.contains('error')) retune(); }));
 loadAll().then(() => {
   if (!settings.autoResume) return;
   const last = revive(store.get('last', null));

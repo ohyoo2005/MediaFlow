@@ -36,11 +36,13 @@ import org.springframework.web.bind.annotation.RestController;
 class DeviceController {
 
     record Row(String id, String name, Scope scope, Validity validity, Instant created, Instant expires,
-               LocalDate lastSeen, boolean expired) {}
+               LocalDate lastSeen, boolean expired, List<String> groups) {}
 
     record View(boolean requirePairing, List<Row> devices) {}
 
-    record NewDevice(String name, Scope scope, Validity validity) {}
+    record NewDevice(String name, Scope scope, Validity validity, List<String> groups) {}
+
+    record Restriction(List<String> groups) {}
 
     /** @param links one map per address of this service */
     record Access(String id, String name, Instant expires, String token, List<Map<String, String>> links) {}
@@ -79,12 +81,14 @@ class DeviceController {
     View list() {
         Instant now = clock.instant();
         return new View(devices.requirePairing(), devices.list().stream().map(d -> new Row(d.id(), d.name(),
-                d.scope(), d.validity(), d.created(), d.expires(), d.lastSeen(), !d.expires().isAfter(now))).toList());
+                d.scope(), d.validity(), d.created(), d.expires(), d.lastSeen(), !d.expires().isAfter(now),
+                d.groups())).toList());
     }
 
     @PostMapping("/api/v1/devices")
     Access create(@RequestBody NewDevice wanted, HttpServletRequest request) throws IOException {
-        var issued = devices.create(wanted.name(), required(wanted.scope()), required(wanted.validity()));
+        var issued = devices.create(wanted.name(), required(wanted.scope()), required(wanted.validity()),
+                wanted.groups());
         note(request, "device.create", issued.device());
         return access(issued);
     }
@@ -92,7 +96,8 @@ class DeviceController {
     /** A number to type on the device instead of a long address. */
     @PostMapping("/api/v1/devices/pairing")
     Code pairing(@RequestBody NewDevice wanted) {
-        var offer = codes.offer(wanted.name(), required(wanted.scope()), required(wanted.validity()));
+        var offer = codes.offer(wanted.name(), required(wanted.scope()), required(wanted.validity()),
+                wanted.groups());
         return new Code(offer.code(), offer.expires());
     }
 
@@ -109,6 +114,17 @@ class DeviceController {
         if (issued.isEmpty()) return ResponseEntity.notFound().build();
         note(request, "device.reset", issued.get().device());
         return ResponseEntity.ok(access(issued.get()));
+    }
+
+    /** What a device may watch; takes effect at once, its link stays. */
+    @PutMapping("/api/v1/devices/{id}")
+    ResponseEntity<View> restrict(@PathVariable String id, @RequestBody Restriction wanted,
+                                  HttpServletRequest request) throws IOException {
+        if (wanted.groups() == null) throw new IllegalArgumentException("groups is required; empty means all");
+        if (!devices.restrict(id, wanted.groups())) return ResponseEntity.notFound().build();
+        audit(request.getRemoteAddr(), "device.restrict",
+                id + ": " + (wanted.groups().isEmpty() ? "all groups" : String.join(", ", wanted.groups())));
+        return ResponseEntity.ok(list());
     }
 
     @DeleteMapping("/api/v1/devices/{id}")
@@ -134,7 +150,7 @@ class DeviceController {
             return ResponseEntity.badRequest().body(Map.of("error", "the code is wrong, used or expired"));
         }
         var wanted = offer.get();
-        var issued = devices.create(wanted.name(), wanted.scope(), wanted.validity());
+        var issued = devices.create(wanted.name(), wanted.scope(), wanted.validity(), wanted.groups());
         note("pairing", "device.pair", issued.device());
         return ResponseEntity.ok(access(issued));
     }
@@ -145,7 +161,7 @@ class DeviceController {
         if (device == null) return ResponseEntity.notFound().build();
         String base = request.getContextPath();
         var published = new StringBuilder();
-        engine.streams().forEach(s -> published.append(s.channelId()).append(' ').append(s.url()).append('\n'));
+        engine.streams().stream().filter(s -> device.allows(s.group())).forEach(s -> published.append(s.channelId()).append(' ').append(s.url()).append('\n'));
         return ResponseEntity.ok(new Sync(device.name(), device.expires(), base + "/playlist.m3u",
                 base + "/epg.xml", Ids.of(published.toString()), REFRESH_SECONDS));
     }

@@ -41,6 +41,7 @@ const CERTIFICATE = {
 let token = sessionStorage.getItem('token') || '';
 let config = null;
 let dirty = false;
+let blockedHosts = [];
 let toastTimer;
 
 async function api(path, method = 'GET', body) {
@@ -80,58 +81,125 @@ function element(tag, text, className) {
 }
 
 const PAGE = 100;
+const SIZES = [20, 50, 100, 200];
 const views = {};
 
-/** A search box and page buttons around a table that has grown too long to scroll. */
+function pageSize() {
+  let stored = 0;
+  try { stored = Number(localStorage.getItem('page-size')); } catch { /* storage may be unavailable */ }
+  return SIZES.includes(stored) ? stored : 50;
+}
+
+function pageButton(view, label, target) {
+  const button = element('button', label);
+  button.type = 'button';
+  button.addEventListener('click', () => { view.page = target(); button.blur(); view.redraw(); });
+  return button;
+}
+
+/** A search box and page controls around a table that has grown too long to scroll. */
 function pager(id, total, redraw) {
   if (!views[id]) {
-    const view = { page: 0, query: '' };
+    const view = { page: 0, pages: 1, query: '' };
     view.search = document.createElement('input');
     view.search.type = 'search';
     view.search.placeholder = '搜索';
     view.search.setAttribute('aria-label', '搜索');
-    view.bar = element('p', '', 'toolbar');
-    view.previous = element('button', '上一页');
-    view.next = element('button', '下一页');
-    view.previous.type = view.next.type = 'button';
-    view.count = element('span', '', 'hint');
-    view.bar.append(view.previous, view.count, view.next);
+    view.bar = element('p', '', 'toolbar pages');
+    view.first = pageButton(view, '首页', () => 0);
+    view.previous = pageButton(view, '上一页', () => view.page - 1);
+    view.next = pageButton(view, '下一页', () => view.page + 1);
+    view.last = pageButton(view, '末页', () => view.pages - 1);
+    view.count = element('span', '', 'count');
+    view.jump = document.createElement('input');
+    view.jump.type = 'number';
+    view.jump.min = '1';
+    view.jump.setAttribute('aria-label', '跳到第几页');
+    view.jump.placeholder = '页码';
+    const go = () => {
+      const wanted = Math.trunc(Number(view.jump.value));
+      if (wanted < 1) return;
+      view.page = wanted - 1; // redraw keeps it within the pages there are
+      view.jump.value = '';
+      view.jump.blur();
+      view.redraw();
+    };
+    view.jump.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); go(); } });
+    const jump = element('button', '跳转');
+    jump.type = 'button';
+    jump.addEventListener('click', go);
+    view.size = document.createElement('select');
+    view.size.setAttribute('aria-label', '每页条数');
+    view.size.append(...SIZES.map(n => new Option(`每页 ${n} 条`, n)));
+    view.size.addEventListener('change', () => {
+      try { localStorage.setItem('page-size', view.size.value); } catch { /* kept for this visit only */ }
+      view.fallback = Number(view.size.value);
+      view.page = 0;
+      view.size.blur();
+      view.redraw();
+    });
+    view.bar.append(view.first, view.previous, view.count, view.next, view.last, view.jump, jump, view.size);
     view.search.addEventListener('input', () => { view.query = view.search.value.toLowerCase(); view.page = 0; view.redraw(); });
-    view.previous.addEventListener('click', () => { view.page--; view.previous.blur(); view.redraw(); });
-    view.next.addEventListener('click', () => { view.page++; view.next.blur(); view.redraw(); });
     $(id).before(view.search);
     $(id).after(view.bar);
     views[id] = view;
   }
   const view = views[id];
   view.redraw = redraw;
-  view.search.hidden = total <= PAGE;
-  if (total <= PAGE) { view.query = ''; view.page = 0; }
+  view.search.hidden = total <= SIZES[0];
+  if (total <= SIZES[0]) { view.query = ''; view.page = 0; }
   return view;
 }
 
 /**
  * cells: strings, or [text, kind] for a coloured label; actions: one or several row buttons.
  * On narrow screens each row becomes a card, labelled from data-label.
+ * selection: {chosen: Set, key: item => string, changed: () => void} adds a column of boxes.
  */
-function table(id, headings, items, cells, empty, action) {
+function table(id, headings, items, cells, empty, action, selection) {
   const target = $(id);
   if (target.contains(document.activeElement)) return; // do not pull the button from under the keyboard
-  const view = pager(id, items.length, () => table(id, headings, items, cells, empty, action));
+  const view = pager(id, items.length, () => table(id, headings, items, cells, empty, action, selection));
   const actions = [].concat(action || []);
   const matching = view.query ? items.filter(item => JSON.stringify(item).toLowerCase().includes(view.query)) : items;
-  const pages = Math.max(1, Math.ceil(matching.length / PAGE));
-  view.page = Math.min(Math.max(0, view.page), pages - 1);
-  view.bar.hidden = pages < 2;
-  view.previous.disabled = view.page === 0;
-  view.next.disabled = view.page === pages - 1;
-  view.count.textContent = `第 ${view.page + 1} / ${pages} 页，共 ${matching.length} 条`;
+  const size = view.fallback || pageSize();
+  view.pages = Math.max(1, Math.ceil(matching.length / size));
+  view.page = Math.min(Math.max(0, view.page), view.pages - 1);
+  view.bar.hidden = matching.length <= SIZES[0];
+  view.size.value = size;
+  view.jump.max = view.pages;
+  view.first.disabled = view.previous.disabled = view.page === 0;
+  view.next.disabled = view.last.disabled = view.page === view.pages - 1;
+  view.count.textContent = `第 ${view.page + 1} / ${view.pages} 页，共 ${matching.length} 条`;
+  const shown = matching.slice(view.page * size, (view.page + 1) * size);
   const head = document.createElement('thead');
   const headRow = head.insertRow();
+  if (selection) {
+    const all = checkbox(shown.length > 0 && shown.every(item => selection.chosen.has(selection.key(item))), '选中本页');
+    all.addEventListener('change', () => {
+      for (const item of shown) selection.chosen[all.checked ? 'add' : 'delete'](selection.key(item));
+      all.blur();
+      view.redraw();
+      selection.changed();
+    });
+    const th = element('th', '');
+    th.append(all);
+    headRow.append(th);
+  }
   headings.concat(actions.length ? [''] : []).forEach(h => headRow.append(element('th', h)));
   const body = document.createElement('tbody');
-  matching.slice(view.page * PAGE, (view.page + 1) * PAGE).forEach(item => {
+  shown.forEach(item => {
     const tr = body.insertRow();
+    if (selection) {
+      const box = checkbox(selection.chosen.has(selection.key(item)), `选中 ${selection.key(item)}`);
+      box.addEventListener('change', () => {
+        selection.chosen[box.checked ? 'add' : 'delete'](selection.key(item));
+        box.blur();
+        view.redraw();
+        selection.changed();
+      });
+      tr.insertCell().append(box);
+    }
     cells(item).forEach((cell, column) => {
       const td = tr.insertCell();
       td.dataset.label = headings[column];
@@ -152,7 +220,7 @@ function table(id, headings, items, cells, empty, action) {
   });
   if (!matching.length) {
     const td = body.insertRow().insertCell();
-    td.colSpan = headings.length + (actions.length ? 1 : 0);
+    td.colSpan = headings.length + (actions.length ? 1 : 0) + (selection ? 1 : 0);
     td.className = 'empty';
     td.textContent = empty;
   }
@@ -169,15 +237,53 @@ function remove(list, name) {
   return { label: '删除', className: 'danger', name, run: (item, i) => { config[list].splice(i, 1); changed(); } };
 }
 
+const chosenChannels = new Set();
+let editing = null;
+
+function drawMoveButton() {
+  $('move-group').disabled = !chosenChannels.size;
+  $('move-group').textContent = chosenChannels.size ? `移到分组（${chosenChannels.size}）` : '移到分组';
+}
+
+/** The server removes what only this source offered when the change is saved; say how much that is. */
+async function removeSource(source) {
+  const lost = await api(`sources/${encodeURIComponent(source.id)}/channels`);
+  const names = lost.slice(0, 5).join('、') + (lost.length > 5 ? ' 等' : '');
+  const detail = lost.length ? `只由它提供的 ${lost.length} 个频道（${names}）会同时删除。` : '没有只由它提供的频道。';
+  if (!confirm(`删除来源“${source.id}”？${detail}保存后生效。`)) return;
+  config.sources.splice(config.sources.indexOf(source), 1);
+  changed();
+}
+
+function editChannel(channel) {
+  editing = channel;
+  const form = $('add-channel').elements;
+  form.group.value = channel.group;
+  form.name.value = channel.name;
+  form.aliases.value = channel.aliases.join('，');
+  $('h-channel').textContent = '编辑频道';
+  $('dlg-channel').showModal();
+}
+
 function draw() {
   table('grants', ['标识', '主机', '路径', '依据', '有效期', '范围'], config.grants,
     g => [g.id, g.host, g.pathPrefix || '全部', g.basis, validity(g.validUntil),
       g.lan ? ['内网', 'good'] : ['公网', '']],
     '还没有界面添加的授权', remove('grants', g => g.id));
-  table('sources', ['标识', '地址', 'User-Agent'], config.sources,
-    s => [s.id, s.location, s.userAgent || '默认'], '还没有界面添加的来源', remove('sources', s => s.id));
+  table('sources', ['标识', '地址', 'User-Agent', '新频道'], config.sources,
+    s => [s.id, s.location.startsWith('import:') ? '上传的列表文件' : s.location, s.userAgent || '默认',
+      s.follow ? ['自动收录', 'good'] : ['不收录', '']],
+    '还没有界面添加的来源', [
+      { label: '开关自动收录', name: s => s.id, run: s => { s.follow = !s.follow; changed(); } },
+      { label: '删除', className: 'danger', name: s => s.id, run: s => run(() => removeSource(s)) }
+    ]);
+  for (const name of [...chosenChannels]) if (!config.channels.some(c => c.name === name)) chosenChannels.delete(name);
   table('channels', ['分组', '频道', '别名'], config.channels,
-    c => [c.group, c.name, c.aliases.join('，') || '无'], '还没有界面添加的频道', remove('channels', c => c.name));
+    c => [c.group, c.name, c.aliases.join('，') || '无'], '还没有界面添加的频道',
+    [{ label: '编辑', name: c => c.name, run: c => editChannel(c) }, remove('channels', c => c.name)],
+    { chosen: chosenChannels, key: c => c.name, changed: drawMoveButton });
+  drawMoveButton();
+  $('group-names').replaceChildren(...[...new Set(config.channels.map(c => c.group))].map(g => new Option(g)));
   const file = config.file;
   $('file-note').textContent = `配置文件另有 ${file.grants.length} 项授权、${file.sources.length} 个来源、` +
     `${file.channels.length} 个频道（此处不可修改）。` +
@@ -236,7 +342,7 @@ function drawStatus(status, missing, sources) {
   if (missing.length > PAGE) $('missing').append(element('li', `等 ${missing.length} 个`, 'none'));
   const reasons = Object.entries(report ? report.rejected : {}).sort((a, b) => b[1] - a[1])
     .map(([reason, count]) => [REASONS[reason] || reason, count]);
-  for (const error of report ? report.sourceErrors : []) reasons.unshift(['来源出错：' + error, '—']);
+  for (const error of report ? report.sourceErrors : []) reasons.unshift(['来源出错：' + errorText(error), '—']);
   table('rejected', ['原因', '数量'], reasons, r => [r[0], String(r[1])], '没有被拦截的地址');
 }
 
@@ -281,16 +387,28 @@ async function monitor() {
   const [status, restreams, unmatched, runs, audit, missing, sources, settings, health, devices] = await Promise.all(
     [api('status'), api('restreams'), api('unmatched'), api('runs?limit=10'), api('audit?limit=20'),
       api('missing'), api('sources/status'), api('settings'), api('health/report'), api('devices')]);
+  // channels taken over in the meantime must show, but never over what is being edited
+  if (!dirty && status.configRevision !== config.revision) {
+    config = await api('config');
+    draw();
+  }
   drawStatus(status, missing, sources);
-  drawNotices(health.notices);
+  blockedHosts = status.lastReport ? status.lastReport.blockedHosts.filter(
+    host => !config.grants.some(g => g.host === host)) : [];
+  $('blocked').hidden = !blockedHosts.length;
+  $('blocked-text').textContent = `有些频道的画面放在这些主机上，尚未授权，所以没有收录：${blockedHosts.join('、')}`;
+  const extra = [];
+  if (blockedHosts.length) extra.push({ code: 'sources', level: 'warn', text: `${blockedHosts.length} 个主机未授权，部分频道没有收录` });
+  if (missing.length) extra.push({ code: 'overview', level: 'warn', text: `${missing.length} 个频道当前没有可用线路，会在每次刷新时重试` });
+  drawNotices(health.notices.concat(extra));
   drawDevices(devices);
   drawHttps(settings.status);
   table('source-health', ['来源', '状态', '最近成功', '最近错误'], sources,
     s => [s.id, s.failures ? [`连续失败 ${s.failures} 次`, s.failures >= 3 ? 'bad' : 'warn'] : ['正常', 'good'],
-      s.lastSuccess ? new Date(s.lastSuccess).toLocaleString('zh-CN') : '从未', s.lastError || '无'],
+      s.lastSuccess ? new Date(s.lastSuccess).toLocaleString('zh-CN') : '从未', errorText(s.lastError) || '无'],
     '还没有来源');
   table('restreams', ['频道', '状态', '失败次数', '最近错误'], restreams,
-    r => [r.channel, r.running ? ['运行中', 'good'] : ['等待重试', 'warn'], String(r.failures), r.lastError || '无'],
+    r => [r.channel, r.running ? ['运行中', 'good'] : ['等待重试', 'warn'], String(r.failures), errorText(r.lastError) || '无'],
     '当前没有转流');
   table('unmatched', ['名称', '次数'], unmatched, u => [u.name, String(u.count)], '没有未匹配的名称', {
     label: '加为频道', name: u => u.name, run: u => {
@@ -300,10 +418,11 @@ async function monitor() {
     }
   });
   table('runs', ['开始', '触发', '结果', '发布', '说明'], runs,
-    r => [new Date(r.startedAt).toLocaleString('zh-CN'), r.trigger, OUTCOMES[r.status] || r.status, String(r.published),
-      r.detail], '还没有任务记录');
+    r => [new Date(r.startedAt).toLocaleString('zh-CN'), TRIGGERS[r.trigger] || r.trigger,
+      OUTCOMES[r.status] || r.status, String(r.published), runDetail(r.detail)], '还没有任务记录');
   table('audit', ['时间', '来自', '操作', '内容'], audit,
-    a => [new Date(a.time).toLocaleString('zh-CN'), a.actor, a.action, a.detail], '还没有修改记录');
+    a => [new Date(a.time).toLocaleString('zh-CN'), ACTORS[a.actor] || a.actor, ACTIONS[a.action] || a.action,
+      auditDetail(a.action, a.detail)], '还没有修改记录');
 }
 
 function select(name, focus) {
@@ -460,9 +579,72 @@ function onAdd(form, list, build) {
 }
 onAdd('add-grant', 'grants', f => ({ id: f.id, host: f.host, pathPrefix: f.pathPrefix || null, basis: f.basis,
   validUntil: f.validUntil || null, lan: f.lan === 'on' }));
-onAdd('add-source', 'sources', f => ({ id: f.id, location: f.location, userAgent: f.userAgent || '' }));
-onAdd('add-channel', 'channels', f => ({ group: f.group, name: f.name,
-  aliases: (f.aliases || '').split(/[,，]/).map(a => a.trim()).filter(Boolean) }));
+onAdd('add-source', 'sources', f => ({ id: f.id, location: f.location, userAgent: f.userAgent || '',
+  follow: f.follow === 'on' }));
+$('add-channel').addEventListener('submit', event => {
+  event.preventDefault();
+  const f = Object.fromEntries(new FormData(event.target));
+  const channel = { group: f.group.trim(), name: f.name.trim(),
+    aliases: (f.aliases || '').split(/[,，]/).map(a => a.trim()).filter(Boolean) };
+  const at = config.channels.indexOf(editing);
+  if (at < 0) config.channels.push(channel);
+  else config.channels[at] = channel;
+  $('dlg-channel').close();
+  changed();
+});
+$('dlg-channel').addEventListener('close', () => {
+  editing = null;
+  $('add-channel').reset();
+  $('h-channel').textContent = '新增频道';
+});
+$('move-group').addEventListener('click', () => $('dlg-move').showModal());
+$('move').addEventListener('submit', event => {
+  event.preventDefault();
+  const group = event.target.elements.group.value.trim();
+  if (!group) return;
+  for (const channel of config.channels) if (chosenChannels.has(channel.name)) channel.group = group;
+  chosenChannels.clear();
+  event.target.reset();
+  $('dlg-move').close();
+  changed();
+});
+$('rename-group').addEventListener('click', () => run(() => {
+  if (dirty) throw new Error('请先保存或放弃当前的修改');
+  const groups = [...new Set(config.channels.map(c => c.group))];
+  $('rename').elements.from.replaceChildren(...groups.map(g => new Option(g)));
+  $('dlg-rename').showModal();
+}));
+$('rename').addEventListener('submit', event => {
+  event.preventDefault();
+  const { from, to } = Object.fromEntries(new FormData(event.target));
+  run(async () => {
+    config = await api('groups/rename', 'POST', { from, to });
+    event.target.reset();
+    $('dlg-rename').close();
+    draw();
+    say('分组已重命名，设备限制已同步');
+    await refreshNow();
+    await monitor();
+  });
+});
+$('allow-blocked').addEventListener('click', () => run(async () => {
+  if (dirty) throw new Error('请先保存或放弃当前的修改');
+  const basis = (prompt(`授权这些主机：${blockedHosts.join('、')}\n请写明授权依据（只授权你确实有权观看的内容）`) || '').trim();
+  if (!basis) return;
+  const current = await api('config');
+  const ids = new Set(current.grants.map(g => g.id));
+  let n = 0;
+  for (const host of blockedHosts) {
+    do { n++; } while (ids.has(`host-${n}`));
+    current.grants.push({ id: `host-${n}`, host, pathPrefix: null, basis, validUntil: null, lan: false });
+  }
+  const { revision, grants, sources, channels } = current;
+  config = await api('config', 'PUT', { revision, grants, sources, channels });
+  draw();
+  await refreshNow();
+  say('已授权，正在刷新');
+  await monitor();
+}));
 
 for (const kind of ['grant', 'source', 'channel']) {
   $('new-' + kind).addEventListener('click', () => $('dlg-' + kind).showModal());
