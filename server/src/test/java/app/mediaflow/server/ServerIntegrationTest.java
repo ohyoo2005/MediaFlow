@@ -281,7 +281,21 @@ class ServerIntegrationTest {
         String id = created.body().replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
         String ticket = created.body().replaceAll(".*\"token\":\"([^\"]+)\".*", "$1");
         String playlist = "/sub/" + ticket + "/playlist.m3u";
+        send("POST", "/api/v1/refresh", ADMIN); // 409 when another test's run is still going, which serves too
+        String open = "";
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (!open.contains("/live/") && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            open = send("GET", "/playlist.m3u?mode=auto&token=" + PLAYLIST, null).body();
+        }
+        String live = open.lines().filter(l -> l.contains("/live/")).findFirst().orElseThrow();
+        String channel = live.substring(live.indexOf("/live/"), live.indexOf('?') < 0 ? live.length()
+                : live.indexOf('?'));
         assertFalse(send("GET", playlist, null).body().contains("#EXTINF"));
+        assertEquals(404, send("GET", "/sub/" + ticket + channel, null).statusCode());
+        assertEquals(200, put("/api/v1/devices/" + id, "{\"groups\":[\"g\"]}").statusCode());
+        assertTrue(send("GET", playlist, null).body().contains(",Demo"));
+        assertTrue(send("GET", "/sub/" + ticket + channel, null).statusCode() != 404);
         assertEquals(200, put("/api/v1/devices/" + id, "{\"groups\":[]}").statusCode());
         assertEquals(400, put("/api/v1/devices/" + id, "{}").statusCode());
         assertEquals(404, put("/api/v1/devices/nobody", "{\"groups\":[]}").statusCode());
