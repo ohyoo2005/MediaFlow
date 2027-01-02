@@ -53,8 +53,13 @@ public final class DeviceRegistry {
         }
     }
 
+    /** @param groups the channel groups this device may watch; empty for all of them */
     public record Device(String id, String name, Scope scope, Validity validity, Instant created,
-                         Instant expires, LocalDate lastSeen) {}
+                         Instant expires, LocalDate lastSeen, List<String> groups) {
+        public boolean allows(String group) {
+            return groups.isEmpty() || groups.contains(group);
+        }
+    }
 
     public record Issued(Device device, String ticket) {}
 
@@ -116,10 +121,12 @@ public final class DeviceRegistry {
     }
 
     private static Optional<Entry> parse(String[] p) {
-        if (p.length != 9 || !p[0].equals("d")) return Optional.empty();
+        // a restricted device has its own tag: losing its groups must never turn into access to everything
+        boolean all = p.length == 9 && p[0].equals("d");
+        if (!all && !(p.length > 9 && p[0].equals("r"))) return Optional.empty();
         try {
             return Optional.of(new Entry(new Device(p[1], p[8], Scope.valueOf(p[3]), Validity.valueOf(p[4]),
-                    Instant.parse(p[5]), Instant.parse(p[6]), p[7].isEmpty() ? null : LocalDate.parse(p[7])),
+                    Instant.parse(p[5]), Instant.parse(p[6]), p[7].isEmpty() ? null : LocalDate.parse(p[7]), groups(List.of(p).subList(9, p.length))),
                     Integer.parseInt(p[2])));
         } catch (IllegalArgumentException | DateTimeParseException e) {
             return Optional.empty();
@@ -130,9 +137,12 @@ public final class DeviceRegistry {
         var out = new StringBuilder(SETTING).append('\t').append(closed).append('\n');
         for (var entry : next.values()) {
             var d = entry.device();
-            out.append(String.join("\t", "d", d.id(), Integer.toString(entry.generation()), d.scope().name(),
-                    d.validity().name(), d.created().toString(), d.expires().toString(),
-                    d.lastSeen() == null ? "" : d.lastSeen().toString(), d.name())).append('\n');
+            out.append(String.join("\t", d.groups().isEmpty() ? "d" : "r", d.id(),
+                    Integer.toString(entry.generation()), d.scope().name(), d.validity().name(),
+                    d.created().toString(), d.expires().toString(),
+                    d.lastSeen() == null ? "" : d.lastSeen().toString(), d.name()));
+            d.groups().forEach(group -> out.append('\t').append(group));
+            out.append('\n');
         }
         AtomicFiles.writePrivate(file, out.toString());
     }
@@ -146,7 +156,23 @@ public final class DeviceRegistry {
         return clean;
     }
 
-    public synchronized Issued create(String name, Scope scope, Validity validity) throws IOException {
+    private static final int GROUP_LIMIT = 200;
+
+    private static List<String> groups(List<String> wanted) {
+        var clean = wanted == null ? List.<String>of() : wanted.stream().distinct().toList();
+        if (clean.size() > GROUP_LIMIT || clean.stream().anyMatch(g -> g == null || g.isBlank() || g.length() > 128
+                || g.chars().anyMatch(Character::isISOControl))) {
+            throw new IllegalArgumentException("invalid channel groups");
+        }
+        return clean;
+    }
+
+    public Issued create(String name, Scope scope, Validity validity) throws IOException {
+        return create(name, scope, validity, List.of());
+    }
+
+    public synchronized Issued create(String name, Scope scope, Validity validity, List<String> allowed)
+            throws IOException {
         String clean = cleanName(name);
         var next = new LinkedHashMap<>(entries);
         Instant now = clock.instant();
@@ -155,7 +181,7 @@ public final class DeviceRegistry {
         var bytes = new byte[8];
         RANDOM.nextBytes(bytes);
         var device = new Device(HexFormat.of().formatHex(bytes), clean, scope, validity, now,
-                now.plus(validity.length), null);
+                now.plus(validity.length), null, groups(allowed));
         var entry = new Entry(device, 1);
         next.put(device.id(), entry);
         commit(next);
@@ -173,11 +199,35 @@ public final class DeviceRegistry {
         if (old == null) return Optional.empty();
         var d = old.device();
         var entry = new Entry(new Device(d.id(), d.name(), d.scope(), d.validity(), d.created(),
-                clock.instant().plus(d.validity().length), d.lastSeen()), old.generation() + 1);
+                clock.instant().plus(d.validity().length), d.lastSeen(), d.groups()), old.generation() + 1);
         var next = new LinkedHashMap<>(entries);
         next.put(id, entry);
         commit(next);
         return Optional.of(new Issued(entry.device(), sign(entry)));
+    }
+
+    /** Changes what a device may watch; its link stays as it is. */
+    public synchronized boolean restrict(String id, List<String> allowed) throws IOException {
+        var old = entries.get(id);
+        if (old == null) return false;
+        var next = new LinkedHashMap<>(entries);
+        next.put(id, regrouped(old, groups(allowed)));
+        commit(next);
+        return true;
+    }
+
+    /** Keeps restrictions pointing at a group after it was renamed. */
+    public synchronized void renameGroup(String from, String to) throws IOException {
+        var next = new LinkedHashMap<>(entries);
+        next.replaceAll((id, e) -> e.device().groups().contains(from)
+                ? regrouped(e, groups(e.device().groups().stream().map(g -> g.equals(from) ? to : g).toList())) : e);
+        if (!next.equals(entries)) commit(next);
+    }
+
+    private static Entry regrouped(Entry entry, List<String> groups) {
+        var d = entry.device();
+        return new Entry(new Device(d.id(), d.name(), d.scope(), d.validity(), d.created(), d.expires(),
+                d.lastSeen(), groups), entry.generation());
     }
 
     public synchronized boolean revoke(String id) throws IOException {
@@ -208,7 +258,7 @@ public final class DeviceRegistry {
         LocalDate today = LocalDate.ofInstant(now, ZoneId.systemDefault());
         if (today.equals(d.lastSeen())) return Optional.of(d);
         var seen = new Device(d.id(), d.name(), d.scope(), d.validity(), d.created(),
-                d.validity().sliding ? now.plus(d.validity().length) : d.expires(), today);
+                d.validity().sliding ? now.plus(d.validity().length) : d.expires(), today, d.groups());
         entries.put(d.id(), new Entry(seen, entry.generation()));
         try {
             save(entries, requirePairing);

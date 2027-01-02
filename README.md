@@ -39,8 +39,15 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 ## 首次设置
 1. **设置管理密码**：自动生成的初始密码只能用来设置你自己的密码。忘记时用托盘菜单“重置管理密码”。
 2. **选列表**：填地址、传文件，或点“使用推荐列表”（社区维护的 [Free-TV/IPTV](https://github.com/Free-TV/IPTV)，本项目不打包它的数据，也无法核实授权）。
-3. **确认授权**：大列表先选分组，再勾选你有权播放的主机。
-4. **检测挑选**：逐个频道测试本机能否访问，勾选要保留的。之后可在“来源”页的“导入列表并检测”里重复。
+3. **确认授权**：确认你有权观看并写明依据（可展开去掉个别主机）。
+4. **自动检测与收录**：实测可用的频道自动收录，以后每次刷新继续复查、收录新频道，无需逐个挑选。之后可在“来源”页用“导入直播列表”添加更多。
+
+## 日常维护
+- **分组**：“频道”页可编辑单个频道、批量移到分组、整组重命名。
+- **删除来源**：只由它提供的频道一并删除；删除或改名过的频道不会被自动收回（以原名手动新增即恢复）。
+- **限定设备可看内容**：添加设备时勾选分组，之后可在设备列表里修改。仅对使用设备链接的访问生效，要挡住内网匿名访问须打开“仅限已配对设备”。节目单不按分组裁剪。
+- **提示**：有频道无可用线路、或画面放在未授权主机上时，管理页面会提示；后者可一键确认授权。
+- 网页播放器约 30 秒内同步列表变化，长暂停后自动重新接入。
 
 ## 在电视和手机上看
 在播放软件里填向导最后给出的地址，加上 `mode=auto`：`http://<电脑地址>:8080/playlist.m3u?mode=auto`。
@@ -64,7 +71,7 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 | 路径 | 鉴权 |
 |---|---|
 | `/player/` | 页面公开；频道列表同播放列表 |
-| `GET /api/v1/system`、`PUT /api/v1/system/autostart`、`POST /api/v1/system/password`、`/api/v1/import/preview`、`/api/v1/import/check` | 同管理接口 |
+| `GET /api/v1/system`、`PUT /api/v1/system/autostart`、`POST /api/v1/system/password`、`/api/v1/import/preview`、`/api/v1/sources/{id}/channels`、`/api/v1/groups`、`POST /api/v1/groups/rename` | 同管理接口 |
 | `GET /playlist.m3u`、`/playlist.txt`、`/epg.xml` | 配置了 `playlist-token` 时需 `?token=` |
 | `GET /epg.xml.gz`、`/logos/{频道id}` | 同播放列表；`/playlist.*?ip=4` 或 `6` 按地址族过滤 |
 | `GET /api/v1/unmatched` | 同管理接口 |

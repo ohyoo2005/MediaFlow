@@ -11,6 +11,7 @@
 - 桌面：`AppData`、`Autostart`、`BundledTools`、`Desktop`、`Importer`
 
 ## 规则
+- 删除来源的级联范围、忽略表和自动收录都在 `ConfigService`；引擎只上报发现（`IptvEngine.Adopter`），不直接改配置。
 - 时间通过 `Clock` 注入；外部进程和网络要有超时与大小上限。
 - 缓存、映射表必须有上限。
 - 来自外部的路径与标识先校验格式，再拼接路径。

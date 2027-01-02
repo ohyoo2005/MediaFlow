@@ -124,9 +124,13 @@ public class IptvController {
 
     /** @return null for an unknown address family */
     private List<IptvEngine.Stream> streams(String ip) {
-        if (ip == null) return stamped(engine.streams());
-        if (ip.equals("4")) return engine.streams(4);
-        return ip.equals("6") ? engine.streams(6) : null;
+        if (ip == null) return stamped(allowed(engine.streams()));
+        if (ip.equals("4")) return allowed(engine.streams(4));
+        return ip.equals("6") ? allowed(engine.streams(6)) : null;
+    }
+
+    private static List<IptvEngine.Stream> allowed(List<IptvEngine.Stream> streams) {
+        return streams.stream().filter(s -> DeviceLink.allows(s.group())).toList();
     }
 
     /** On request, the first entry shows when the list was made; it plays the first channel. */
@@ -161,7 +165,7 @@ public class IptvController {
     /** The id only selects a catalog channel; the file is found by listing the logo directory. */
     @GetMapping("/logos/{id}")
     ResponseEntity<Resource> logo(@PathVariable String id) {
-        var file = catalog.all().stream().filter(c -> c.id().equals(id)).findFirst()
+        var file = catalog.all().stream().filter(c -> c.id().equals(id) && DeviceLink.allows(c.group())).findFirst()
                 .flatMap(c -> logos.find(c.name()));
         if (file.isEmpty()) return ResponseEntity.notFound().build();
         var resource = new FileSystemResource(file.get());
@@ -203,6 +207,8 @@ public class IptvController {
         status.put("lastReport", engine.lastReport());
         status.put("managedConfig", config.status());
         status.put("tls", certificate.status());
+        // lets the management page notice channels that were taken over meanwhile
+        status.put("configRevision", config.current().revision());
         return status;
     }
 

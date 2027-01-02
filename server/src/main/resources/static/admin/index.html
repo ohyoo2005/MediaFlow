@@ -36,7 +36,7 @@
   <div id="wizard" hidden>
     <div class="sheet">
       <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 6.11861L9.4131 4.70551L11.5371 6.82954L14.3667 4L15.7782 5.41151L13.3137 7.87598H18C19.1046 7.87598 20 8.77141 20 9.87598V16.876C20 17.9805 19.1046 18.876 18 18.876H6C4.89543 18.876 4 17.9805 4 16.876V9.87598C4 8.77141 4.89543 7.87598 6 7.87598H9.75736L8 6.11861ZM18 9.87598H6V16.876H18V9.87598Z"/><path d="M8 19.876H16V20.876H8V19.876Z"/></svg></span><strong id="wizard-title">MediaFlow 初次设置</strong></div>
-      <ol id="steps"><li>选择列表</li><li>确认授权</li><li>检测挑选</li><li>完成</li></ol>
+      <ol id="steps"><li>选择列表</li><li>确认授权</li><li>自动检测与收录</li></ol>
 
       <form id="step-1" novalidate>
         <p class="hint">填写你有权使用的直播列表地址（M3U 或 TXT），或上传列表文件。</p>
@@ -51,33 +51,21 @@
 
       <form id="step-2" novalidate hidden>
         <p id="found" class="hint"></p>
-        <div id="group-choice">
-          <p class="toolbar"><strong>分组</strong><button type="button" id="groups-all" class="link">全选</button><button type="button" id="groups-none" class="link">清空</button></p>
-          <div id="groups" class="chips"></div>
-        </div>
-        <p class="hint">只勾选你确实有权播放的主机；未勾选的地址不会被访问。公网地址必须使用 HTTPS。</p>
-        <p class="toolbar"><span id="host-count" class="hint"></span><button type="button" id="allow-all">全部勾选</button></p>
-        <ul id="hosts" class="rows"></ul>
+        <details><summary id="host-count"></summary>
+          <p class="hint">去掉勾选的主机不会被访问。公网地址必须使用 HTTPS。</p>
+          <ul id="hosts" class="rows"></ul></details>
+        <label class="check"><input id="confirm" type="checkbox" required><span>我确认有权观看这个列表里的内容</span></label>
         <label class="field"><span>授权依据（必填，例如：我订阅的运营商服务、自家摄像头、免费公开频道）</span><input id="basis" maxlength="500" required></label>
-        <footer><button type="button" id="back">上一步</button><button type="submit" class="primary">开始检测</button></footer>
-      </form>
-
-      <form id="step-3" novalidate hidden>
-        <p id="check-summary" class="hint" role="status"></p>
-        <progress id="check-progress" max="1" value="0" aria-label="检测进度"></progress>
-        <p class="toolbar"><input id="search" type="search" placeholder="搜索频道或分组" aria-label="搜索频道或分组">
-          <label class="check"><input id="only-ok" type="checkbox"><span>只看可访问</span></label>
-          <button type="button" id="pick-ok" class="link">选中可访问</button><button type="button" id="pick-none" class="link">全不选</button></p>
-        <ul id="results" class="rows"></ul>
-        <p id="plain-http" class="alert warn" hidden></p>
-        <div id="refused" class="alert warn" hidden><p id="refused-text"></p>
-          <button type="button" id="allow-refused">我有权播放，授权这些主机并重新检测</button></div>
         <label id="autostart-choice" class="check"><input id="autostart-box" type="checkbox" checked><span>开机后自动在后台运行</span></label>
-        <footer><button type="button" id="back-to-hosts">上一步</button><button type="button" id="stop-check">停止检测</button><button type="submit" id="add" class="primary">添加所选</button></footer>
+        <footer><button type="button" id="back">上一步</button><button type="submit" class="primary">导入</button></footer>
       </form>
 
-      <div id="step-4" hidden>
-        <p>已经可以使用了。信号源会定时更新，无需再操作。</p>
+      <div id="step-3" hidden>
+        <p id="check-summary" role="status"></p>
+        <progress id="check-progress" max="1" value="0" aria-label="检测进度"></progress>
+        <p class="hint">实测可用、速度达标的频道会自动收录，以后定时复查。分组和频道可在管理页面随时修改。现在关闭页面也不会中断。</p>
+        <p id="plain-http" class="alert warn" hidden></p>
+        <p id="refused" class="alert warn" hidden></p>
         <p class="hint">在电视盒子、手机等设备的播放软件里填写下面任一地址：</p>
         <ul id="done-addresses" class="addresses"></ul>
         <footer><button type="button" id="to-admin">进入管理页面</button><a id="done-player" class="button primary" target="_blank" rel="noopener">打开播放器</a></footer>
@@ -135,8 +123,10 @@
       </div>
       <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" class="panel" hidden>
         <section class="card">
-          <div class="card-head"><h2>订阅来源</h2><span class="actions"><button type="button" id="new-source">＋ 手动添加</button><button type="button" id="import-list" class="primary">导入列表并检测</button></span></div>
-          <div class="card-body"><table id="sources"></table></div>
+          <div class="card-head"><h2>订阅来源</h2><span class="actions"><button type="button" id="new-source">＋ 手动添加</button><button type="button" id="import-list" class="primary">导入直播列表</button></span></div>
+          <div class="card-body"><p class="hint">开启“自动收录”的来源，每次刷新时会把实测可用的新频道收进来。删除来源时，只由它提供的频道一并删除。</p>
+            <div id="blocked" class="alert warn" hidden><p id="blocked-text"></p><button type="button" id="allow-blocked">我有权观看，授权这些主机</button></div>
+            <table id="sources"></table></div>
         </section><section class="card">
           <div class="card-head"><h2>来源健康</h2></div>
           <div class="card-body"><p class="hint">连续失败只做提示，不会自动停用。</p><table id="source-health"></table></div>
@@ -144,7 +134,7 @@
       </div>
       <div role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" class="panel" hidden>
         <section class="card">
-          <div class="card-head"><h2>频道</h2><button type="button" id="new-channel" class="primary">＋ 新增频道</button></div>
+          <div class="card-head"><h2>频道</h2><span class="actions"><button type="button" id="move-group" disabled>移到分组</button><button type="button" id="rename-group">重命名分组</button><button type="button" id="new-channel" class="primary">＋ 新增频道</button></span></div>
           <div class="card-body"><table id="channels"></table></div>
         </section><section class="card">
           <div class="card-head"><h2>未匹配的名称</h2></div>
@@ -224,6 +214,8 @@
         <label class="field"><span>用途</span><select name="scope"><option value="PLAY">观看</option><option value="MONITOR">只读监控（运维、代理）</option></select></label>
         <label class="field"><span>有效期</span><select name="validity"><option value="ONGOING">长期（闲置 90 天失效）</option><option value="YEAR">1 年</option><option value="WEEK">访客 7 天</option><option value="DAY">访客 1 天</option></select></label>
         <label class="field wide"><span>接入方式</span><select name="method"><option value="link">生成链接和二维码</option><option value="code">生成 6 位配对码（应用里输入）</option></select></label></div>
+      <p class="hint">可看分组（不勾选表示全部；只对使用设备链接的访问生效）</p>
+      <div id="device-groups" class="chips"></div>
       <footer><button type="button" class="close">取消</button><button type="submit" class="primary">生成</button></footer>
     </form>
   </dialog>
@@ -247,18 +239,42 @@
   <dialog id="dlg-source" aria-labelledby="h-source">
     <form id="add-source">
       <h2 id="h-source">新增来源</h2>
-      <div class="fields"><label class="field "><span>标识</span><input name="id" required></label><label class="field "><span>User-Agent（可空）</span><input name="userAgent" ></label><label class="field wide"><span>列表地址</span><input name="location" type="url" placeholder="https://…" required></label></div>
+      <div class="fields"><label class="field "><span>标识</span><input name="id" required></label><label class="field "><span>User-Agent（可空）</span><input name="userAgent" ></label><label class="field wide"><span>列表地址</span><input name="location" type="url" placeholder="https://…" required></label><label class="check wide"><input name="follow" type="checkbox" checked><span>自动收录实测可用的新频道</span></label></div>
       <footer><button type="button" class="close">取消</button><button type="submit" class="primary">添加</button></footer>
     </form>
   </dialog>
   <dialog id="dlg-channel" aria-labelledby="h-channel">
     <form id="add-channel">
       <h2 id="h-channel">新增频道</h2>
-      <div class="fields"><label class="field "><span>分组</span><input name="group" required></label><label class="field "><span>频道名</span><input name="name" required></label><label class="field wide"><span>别名（逗号分隔，可空）</span><input name="aliases" ></label></div>
+      <div class="fields"><label class="field "><span>分组</span><input name="group" list="group-names" maxlength="128" required></label><label class="field "><span>频道名</span><input name="name" required></label><label class="field wide"><span>别名（逗号分隔，可空）</span><input name="aliases" ></label></div>
       <footer><button type="button" class="close">取消</button><button type="submit" class="primary">添加</button></footer>
     </form>
   </dialog>
+  <datalist id="group-names"></datalist>
+  <dialog id="dlg-move" aria-labelledby="h-move">
+    <form id="move">
+      <h2 id="h-move">移到分组</h2>
+      <div class="fields"><label class="field wide"><span>分组（选择已有的，或输入新名称）</span><input name="group" list="group-names" maxlength="128" required></label></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">移动</button></footer>
+    </form>
+  </dialog>
+  <dialog id="dlg-rename" aria-labelledby="h-rename">
+    <form id="rename">
+      <h2 id="h-rename">重命名分组</h2>
+      <div class="fields"><label class="field wide"><span>原分组</span><select name="from"></select></label><label class="field wide"><span>新名称</span><input name="to" maxlength="128" required></label></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">保存</button></footer>
+    </form>
+  </dialog>
+  <dialog id="dlg-groups" aria-labelledby="h-groups">
+    <form id="restrict">
+      <h2 id="h-groups">可看分组</h2>
+      <p class="hint">不勾选任何分组表示全部可看。限制只对使用设备链接的访问生效；要挡住内网里不带链接的播放器，请打开“仅限已配对设备”。</p>
+      <div id="restrict-groups" class="chips"></div>
+      <footer><button type="button" class="close">取消</button><button type="submit" class="primary">保存</button></footer>
+    </form>
+  </dialog>
   <script src="/vendor/qrcode.js"></script>
+  <script src="labels.js"></script>
   <script src="app.js"></script>
   <script src="devices.js"></script>
   <script src="wizard.js"></script>

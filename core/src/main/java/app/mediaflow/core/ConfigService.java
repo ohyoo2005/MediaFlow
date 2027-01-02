@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,6 +52,7 @@ public final class ConfigService {
     /** @param afterChange runs after a change has taken effect */
     public synchronized void attach(IptvEngine engine, Runnable afterChange) {
         this.engine = engine;
+        engine.adoptWith(this::adopt);
         this.afterChange = afterChange;
         apply();
     }
@@ -70,12 +72,20 @@ public final class ConfigService {
         if (withoutCollisions(proposed).equals(proposed) == false) {
             throw new IllegalArgumentException("an id or channel name is already used by the configuration file");
         }
+        var gone = orphaned(proposed.sources());
+        var channels = proposed.channels().stream().filter(c -> !gone.contains(id(c.name()))).toList();
         var next = new ManagedConfig(current.revision() + 1, List.copyOf(proposed.grants()),
-                List.copyOf(proposed.sources()), List.copyOf(proposed.channels()));
+                List.copyOf(proposed.sources()), channels, ignoredAfter(proposed.sources(), proposed.channels()));
         audit.record(actor, "config.update", "revision " + next.revision()
                 + "; grants " + diff(current.grants(), next.grants(), AuthorizationPolicy.Grant::id)
                 + "; sources " + diff(current.sources(), next.sources(), IptvEngine.Source::id)
                 + "; channels " + diff(current.channels(), next.channels(), ManagedConfig.Channel::name));
+        save(next, actor);
+        afterChange.run();
+        return next;
+    }
+
+    private void save(ManagedConfig next, String actor) throws IOException {
         try {
             store.save(next);
         } catch (IOException e) {
@@ -84,8 +94,82 @@ public final class ConfigService {
         }
         current = next;
         apply();
+    }
+
+    /** The channels that would disappear together with this source; for asking before it is removed. */
+    public synchronized List<String> exclusiveTo(String sourceId) {
+        var gone = orphaned(current.sources().stream().filter(s -> !s.id().equals(sourceId)).toList());
+        return current.channels().stream().map(ManagedConfig.Channel::name).filter(n -> gone.contains(id(n)))
+                .toList();
+    }
+
+    /** Channel ids that only the sources missing from {@code kept} offer. */
+    private Set<String> orphaned(List<IptvEngine.Source> kept) {
+        if (engine == null) return Set.of();
+        var ids = kept.stream().map(IptvEngine.Source::id).collect(Collectors.toSet());
+        var remaining = Stream.concat(base.sources().stream(), kept.stream()).toList();
+        var locations = remaining.stream().map(IptvEngine.Source::location).collect(Collectors.toSet());
+        // the same list under another id is the same supply, even before it has been read again
+        var removed = current.sources().stream()
+                .filter(s -> !ids.contains(s.id()) && !locations.contains(s.location())).toList();
+        var gone = new HashSet<String>();
+        removed.forEach(s -> gone.addAll(engine.provided(s)));
+        if (!gone.isEmpty()) remaining.forEach(s -> gone.removeAll(engine.provided(s)));
+        return gone;
+    }
+
+    /** What the owner takes away from a followed list must stay away. */
+    private List<String> ignoredAfter(List<IptvEngine.Source> sources, List<ManagedConfig.Channel> channels) {
+        var ignored = new LinkedHashSet<>(current.ignored());
+        var kept = channels.stream().map(c -> ChannelCatalog.normalize(c.name())).collect(Collectors.toSet());
+        if (Stream.concat(current.sources().stream(), sources.stream()).anyMatch(IptvEngine.Source::follow)) {
+            current.channels().forEach(c -> ignored.add(ChannelCatalog.normalize(c.name())));
+        }
+        ignored.removeAll(kept);
+        // the newest decisions matter most when the list is full
+        return ignored.stream().skip(Math.max(0, ignored.size() - ManagedConfig.LIMIT)).toList();
+    }
+
+    /** Takes over what followed sources offer. Anything removed or changed in the meantime is left out. */
+    synchronized void adopt(List<IptvEngine.Discovered> found) throws IOException {
+        var following = current.sources().stream().filter(IptvEngine.Source::follow).map(IptvEngine.Source::id)
+                .collect(Collectors.toSet());
+        var channels = new ArrayList<>(current.channels());
+        var taken = new HashSet<>(current.ignored());
+        var added = new ArrayList<String>();
+        for (var one : found) {
+            if (channels.size() >= ManagedConfig.LIMIT) break;
+            if (!following.contains(one.sourceId()) || catalog.match(one.name()).isPresent()
+                    || !taken.add(ChannelCatalog.normalize(one.name()))) continue;
+            channels.add(new ManagedConfig.Channel(one.group(), one.name(), List.of()));
+            added.add(one.name());
+        }
+        if (added.isEmpty()) return;
+        var next = new ManagedConfig(current.revision() + 1, current.grants(), current.sources(),
+                List.copyOf(channels), current.ignored());
+        next.validate();
+        audit.record("system", "channels.adopt", added.size() + " added: " + sample(added));
+        save(next, "system");
+    }
+
+    /** Renames a group of the added channels; channels of the configuration file keep theirs. */
+    public synchronized ManagedConfig renameGroup(String from, String to, String actor) throws IOException {
+        var channels = current.channels().stream()
+                .map(c -> c.group().equals(from) ? new ManagedConfig.Channel(to, c.name(), c.aliases()) : c).toList();
+        if (channels.equals(current.channels())) {
+            throw new IllegalArgumentException("no channel can be moved from that group");
+        }
+        var next = new ManagedConfig(current.revision() + 1, current.grants(), current.sources(), channels,
+                current.ignored());
+        next.validate();
+        audit.record(actor, "group.rename", from + " -> " + to);
+        save(next, actor);
         afterChange.run();
         return next;
+    }
+
+    private static String id(String name) {
+        return Ids.of(ChannelCatalog.normalize(name));
     }
 
     /** Ids only: addresses may carry secrets. */
@@ -97,7 +181,10 @@ public final class ConfigService {
                         .map(e -> (old.containsKey(id.apply(e)) ? "~" : "+") + id.apply(e)),
                 old.keySet().stream().filter(k -> !ids.contains(k)).map(k -> "-" + k))
                 .toList();
-        if (changes.isEmpty()) return "unchanged";
+        return changes.isEmpty() ? "unchanged" : sample(changes);
+    }
+
+    private static String sample(List<String> changes) {
         if (changes.size() <= LISTED) return String.join(" ", changes);
         // a bulk import stays one readable, complete audit line
         return String.join(" ", changes.subList(0, LISTED)) + " and " + (changes.size() - LISTED) + " more";
@@ -112,7 +199,8 @@ public final class ConfigService {
         return new ManagedConfig(config.revision(),
                 config.grants().stream().filter(g -> !grantIds.contains(g.id())).toList(),
                 config.sources().stream().filter(s -> !sourceIds.contains(s.id())).toList(),
-                config.channels().stream().filter(c -> !names.contains(ChannelCatalog.normalize(c.name()))).toList());
+                config.channels().stream().filter(c -> !names.contains(ChannelCatalog.normalize(c.name()))).toList(),
+                config.ignored());
     }
 
     private void apply() {

@@ -81,12 +81,34 @@ async function reloadDevices() {
   drawDevices(await api('devices'));
 }
 
+/** One box per group; nothing ticked means everything. */
+async function groupChoice(target, chosen) {
+  const groups = [...new Set((await api('groups')).concat(chosen))];
+  target.replaceChildren(...groups.map(group => {
+    const chip = element('label', '', 'chip');
+    const box = checkbox(chosen.includes(group), `分组 ${group}`);
+    box.value = group;
+    chip.append(box, element('span', group));
+    return chip;
+  }));
+  if (!groups.length) target.append(element('span', '还没有分组', 'hint'));
+}
+
+const ticked = target => [...target.querySelectorAll('input:checked')].map(box => box.value);
+let restricting = null;
+
 function drawDevices(view) {
   $('require-pairing').checked = view.requirePairing;
-  table('devices', ['名称', '用途', '有效期', '到期', '最近使用'], view.devices,
-    d => [d.name, d.scope === 'PLAY' ? '观看' : '只读监控', VALIDITY[d.validity],
+  table('devices', ['名称', '用途', '可看分组', '有效期', '到期', '最近使用'], view.devices,
+    d => [d.name, d.scope === 'PLAY' ? '观看' : '只读监控',
+      d.scope === 'PLAY' ? d.groups.join('、') || '全部' : '不适用', VALIDITY[d.validity],
       d.expired ? ['已过期', 'bad'] : new Date(d.expires).toLocaleDateString('zh-CN'), d.lastSeen || '从未'],
     '还没有设备', [
+      { label: '分组', name: d => d.name, run: d => run(async () => {
+        restricting = d.id;
+        await groupChoice($('restrict-groups'), d.groups);
+        $('dlg-groups').showModal();
+      }) },
       { label: '链接', name: d => d.name, run: d => run(async () => showDevice(await api(`devices/${d.id}/access`))) },
       { label: '重置', name: d => d.name, run: d => run(async () => {
         if (!confirm(`重置“${d.name}”的链接？旧链接会立即失效，需要在设备上换成新的。`)) return;
@@ -102,13 +124,24 @@ function drawDevices(view) {
     ]);
 }
 
-$('new-device').addEventListener('click', () => $('dlg-device').showModal());
+$('new-device').addEventListener('click', () => run(async () => {
+  await groupChoice($('device-groups'), []);
+  $('dlg-device').showModal();
+}));
+$('restrict').addEventListener('submit', event => {
+  event.preventDefault();
+  run(async () => {
+    drawDevices(await api(`devices/${restricting}`, 'PUT', { groups: ticked($('restrict-groups')) }));
+    $('dlg-groups').close();
+    say('已更新，立即生效');
+  });
+});
 $('add-device').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
   const { name, scope, validity: chosen, method } = Object.fromEntries(new FormData(form));
   run(async () => {
-    const wanted = { name, scope, validity: chosen };
+    const wanted = { name, scope, validity: chosen, groups: scope === 'PLAY' ? ticked($('device-groups')) : [] };
     const result = await api(method === 'code' ? 'devices/pairing' : 'devices', 'POST', wanted);
     form.reset();
     $('dlg-device').close();

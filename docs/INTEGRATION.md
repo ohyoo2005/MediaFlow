@@ -17,6 +17,8 @@
 4. 读 `<root>/playlist.m3u`（标准 M3U，带 `ETag`）、`<root>/epg.xml`；播放清单里的地址即可，服务端负责切换线路。低端设备或弱网在频道地址后加 `?q=smooth`。
 5. 每隔 `device.json` 给出的 `refreshSeconds` 秒带 `If-None-Match` 重读清单。
 
+管理员可以限定设备只看部分分组：清单里只有允许的频道，请求其他频道返回 404，且可能随时变化。以当前清单为准，遇到 404 就重读清单，不要缓存频道列表之外的地址。节目单（`epg.xml`）不裁剪。
+
 ## 只读监控
 `Authorization: Bearer <token>` 可读 `/api/v1/status`、`/api/v1/health/report`、`/api/v1/runs`、`/api/v1/sources/status`、`/api/v1/missing`。其他接口一律 401。
 

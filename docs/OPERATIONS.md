@@ -113,6 +113,11 @@ Android 7.1.1 之前的系统（部分旧电视与盒子）默认不信任 Let's
 - 反向代理须传递客户端地址与协议（`compose.cloud.yml` 已设置），否则限速会按代理地址合并计算。不要在代理开启含完整路径的访问日志：路径里有设备链接。
 - 监控：用“只读监控”设备轮询 `/api/v1/health/report`。
 
+## 升级到 M13
+- `data/managed.tsv` 与 `data/devices.txt` 增加了新字段，旧版本读不了：降级前先备份整个数据目录，或恢复升级前的副本。
+- 升级前已有的来源保持原样（不自动收录）；在“来源”页按需点“开关自动收录”。
+- `/api/v1/import/check` 已移除；脚本改为写入带 `"follow": true` 的来源后调用 `POST /api/v1/refresh`。
+
 ## 日志与磁盘
 - 审计日志 `data/audit.log`（加密，约 2 MB 上限）。应用包与双击运行另有 `data/mediaflow.log`（加密，总量 40 MB 上限）。
 - 读取：管理页面“下载运行日志”；启动失败时以参数 `--export-log` 运行，得到明文副本 `data/mediaflow-export.log`，看完删除。

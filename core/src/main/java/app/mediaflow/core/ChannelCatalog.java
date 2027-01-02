@@ -8,7 +8,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
@@ -23,7 +22,7 @@ public final class ChannelCatalog {
     private record RegexAlias(Pattern pattern, String target) {}
 
     /** Swapped as a whole, so a reader never sees a half-applied change. */
-    private record State(Map<String, Channel> channels, Set<String> ids, Map<String, String> aliases,
+    private record State(Map<String, Channel> channels, Map<String, String> groups, Map<String, String> aliases,
                          List<RegexAlias> patterns) {}
 
     private volatile State state;
@@ -52,12 +51,18 @@ public final class ChannelCatalog {
                 throw new IllegalArgumentException("invalid alias pattern " + o.substring(3), e);
             }
         }));
-        var ids = channels.values().stream().map(Channel::id).collect(Collectors.toUnmodifiableSet());
-        state = new State(channels, ids, aliases, patterns);
+        var groupsById = channels.values().stream()
+                .collect(Collectors.toUnmodifiableMap(Channel::id, Channel::group));
+        state = new State(channels, groupsById, aliases, patterns);
     }
 
     boolean contains(String channelId) {
-        return state.ids().contains(channelId);
+        return state.groups().containsKey(channelId);
+    }
+
+    /** The group the channel is in now, which may differ from the one it was published under. */
+    String group(String channelId) {
+        return state.groups().get(channelId);
     }
 
     static String normalize(String name) {
