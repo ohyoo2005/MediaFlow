@@ -205,7 +205,7 @@ class FollowTest {
         assertFalse(reloaded.restrict("nobody", List.of()));
 
         reloaded.restrict(device.id(), List.of("News"));
-        Path file = data.resolve("devices.txt");
+        Path file = data.resolve("devices-restricted.txt");
         Files.writeString(file, Files.readString(file).replace("\tNews", ""));
         var damaged = new DeviceRegistry(data, Clock.systemUTC());
         assertTrue(damaged.damaged());

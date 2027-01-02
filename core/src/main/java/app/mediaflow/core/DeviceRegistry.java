@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -66,6 +68,9 @@ public final class DeviceRegistry {
     private record Entry(Device device, int generation) {}
 
     private final Path file;
+    /** Restricted devices, where versions that cannot restrict never look: to them the link is unknown. */
+    private final Path restrictedFile;
+    private Set<String> restrictedOnDisk = Set.of();
     private final Clock clock;
     private final SecretKeySpec key;
     private Map<String, Entry> entries = new LinkedHashMap<>();
@@ -75,6 +80,7 @@ public final class DeviceRegistry {
     public DeviceRegistry(Path data, Clock clock) throws IOException {
         this.clock = clock;
         this.file = data.resolve("devices.txt");
+        this.restrictedFile = data.resolve("devices-restricted.txt");
         this.key = new SecretKeySpec(loadKey(data.resolve("device.key")), "HmacSHA256");
         load();
     }
@@ -96,28 +102,53 @@ public final class DeviceRegistry {
     }
 
     private void load() throws IOException {
-        if (!Files.exists(file)) return;
-        boolean settingRead = false;
         boolean broken = false;
-        for (String line : AtomicFiles.readLenient(file)) {
-            var p = line.split("\t", -1);
-            if (p.length == 2 && p[0].equals(SETTING)) {
-                requirePairing = Boolean.parseBoolean(p[1]);
-                settingRead = true;
-            } else {
-                var entry = parse(p);
-                entry.ifPresent(e -> entries.put(e.device().id(), e));
-                broken |= entry.isEmpty();
+        boolean inline = false;
+        boolean present = Files.exists(file);
+        boolean settingRead = false;
+        if (present) {
+            for (String line : AtomicFiles.readLenient(file)) {
+                var p = line.split("\t", -1);
+                if (p.length == 2 && p[0].equals(SETTING)) {
+                    requirePairing = Boolean.parseBoolean(p[1]);
+                    settingRead = true;
+                } else {
+                    var entry = parse(p);
+                    entry.ifPresent(e -> entries.put(e.device().id(), e));
+                    broken |= entry.isEmpty();
+                    inline |= p[0].equals("r");
+                }
             }
+            broken |= !settingRead;
+            if (broken) keepEvidence(file);
         }
-        if (broken || !settingRead) {
+        var restricted = new HashSet<String>();
+        if (Files.exists(restrictedFile)) {
+            boolean unreadable = false;
+            for (String line : AtomicFiles.readLenient(restrictedFile)) {
+                var entry = parse(line.split("\t", -1)).filter(e -> !e.device().groups().isEmpty());
+                // the restricted record wins: after an interrupted change, less access rather than more
+                entry.ifPresent(e -> {
+                    entries.put(e.device().id(), e);
+                    restricted.add(e.device().id());
+                });
+                unreadable |= entry.isEmpty();
+            }
+            if (unreadable) keepEvidence(restrictedFile);
+            broken |= unreadable;
+        }
+        restrictedOnDisk = restricted;
+        if (broken) {
             // what cannot be read might have been a revocation or the switch: stay closed, keep the evidence
             damaged = true;
-            Files.copy(file, file.resolveSibling(file.getFileName() + ".damaged"),
-                    StandardCopyOption.REPLACE_EXISTING);
             requirePairing = true;
-            save(entries, true);
         }
+        // an older layout is converted at once, so that going back is possible from now on
+        if (broken || inline) save(entries, requirePairing);
+    }
+
+    private static void keepEvidence(Path path) throws IOException {
+        Files.copy(path, path.resolveSibling(path.getFileName() + ".damaged"), StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static Optional<Entry> parse(String[] p) {
@@ -134,17 +165,28 @@ public final class DeviceRegistry {
     }
 
     private void save(Map<String, Entry> next, boolean closed) throws IOException {
-        var out = new StringBuilder(SETTING).append('\t').append(closed).append('\n');
+        var open = new StringBuilder(SETTING).append('\t').append(closed).append('\n');
+        var restricted = new StringBuilder();
+        var ids = new HashSet<String>();
         for (var entry : next.values()) {
             var d = entry.device();
-            out.append(String.join("\t", d.groups().isEmpty() ? "d" : "r", d.id(),
+            boolean limited = !d.groups().isEmpty();
+            var out = limited ? restricted : open;
+            if (limited) ids.add(d.id());
+            out.append(String.join("\t", limited ? "r" : "d", d.id(),
                     Integer.toString(entry.generation()), d.scope().name(), d.validity().name(),
                     d.created().toString(), d.expires().toString(),
                     d.lastSeen() == null ? "" : d.lastSeen().toString(), d.name()));
             d.groups().forEach(group -> out.append('\t').append(group));
             out.append('\n');
         }
-        AtomicFiles.writePrivate(file, out.toString());
+        boolean writeRestricted = !ids.isEmpty() || Files.exists(restrictedFile);
+        // a newly restricted device is recorded as such before it leaves the open list; a freed one after
+        boolean first = !restrictedOnDisk.containsAll(ids);
+        if (writeRestricted && first) AtomicFiles.writePrivate(restrictedFile, restricted.toString());
+        AtomicFiles.writePrivate(file, open.toString());
+        if (writeRestricted && !first) AtomicFiles.writePrivate(restrictedFile, restricted.toString());
+        restrictedOnDisk = ids;
     }
 
     /** One line, printable, short. */

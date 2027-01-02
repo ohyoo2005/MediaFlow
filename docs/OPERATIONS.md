@@ -37,14 +37,13 @@
   [Install]
   WantedBy=multi-user.target
   ```
-- 界面添加的内容在 `data/managed.tsv`，审计在 `data/audit.log`（超过 1 MB 轮换一份）。备份数据目录即可带走。
+- 界面添加的内容在 `data/managed.tsv` 与 `data/managed-extra.tsv`，审计在 `data/audit.log`（超过 1 MB 轮换一份）。备份数据目录即可带走。
 - 令牌失败 10 次/分钟后该地址收到 429，一分钟后自动解除。
 - 界面提示配置已损坏且无可用备份时：原文件在 `managed.tsv.damaged`，当前只用配置文件。
 - 在反向代理后面时，限流和审计看到的是代理地址。
 - 一个数据目录只能运行一个实例（`data/instance.lock`）。
 - Docker 数据卷 `/app/data` 含界面配置、令牌与历史，请备份，不要随意删除。
 - 管理密码：首次启动生成初始密码（`data/admin-token`），登录后必须先改成自己的，改之前管理接口返回 428。之后只保存哈希（`data/admin-password`），初始密码文件删除。忘记时：托盘菜单“重置管理密码”；服务器或 Docker 删除 `data/admin-password` 后重启，会生成新的初始密码。配置了 `admin-token` 则以配置为准，不强制修改。
-- 从旧版本升级：原来自动生成的令牌视为初始密码，首次登录要求改掉；用它写脚本的，请改用新密码或在配置里固定 `admin-token`。
 - 列表规模：频道、来源、授权各最多 5000。几千条线路的首次测速需要较长时间，已测完的频道会先发布；一次刷新超过 `refresh-timeout`（默认 2 小时）会放弃本次结果。
 - 检测并发：`concurrency`（默认 16）、`per-host`（默认 2）只影响定时刷新。
 - 手动刷新（宿主机，需配置 admin-token）：
@@ -52,7 +51,7 @@
 - 指标：`mediaflow_streams_published`、`mediaflow_refresh_seconds{outcome}`、`mediaflow_candidates_rejected_total{reason}`。
   建议告警：发布数为 0，或 `outcome="failure"` 增加。
 - 网络：默认仅限家庭局域网；远程访问优先用 VPN。确需公网开放时必须启用 HTTPS，并设置 `admin-token` 与 `playlist-token`。
-- 升级：从源码构建的执行 `git pull && docker compose up -d --build`；用已发布镜像的设置 `MEDIAFLOW_IMAGE=<镜像:版本>` 后 `docker compose pull && docker compose up -d`。回滚时指定旧版本。
+- 升级与回退见[下文](#升级与回退)。
 
 ## HTTPS
 
@@ -107,19 +106,38 @@ Android 7.1.1 之前的系统（部分旧电视与盒子）默认不信任 Let's
 - 进程退出或 20 秒无输出会停止，按 5 秒起、最长 60 秒的间隔在下次请求时重试；原因见概览页“实时转流”。
 
 ## 设备接入与自检
-- `data/devices.txt`（设备记录与“仅限已配对设备”开关）、`data/device.key`（签名密钥）随数据目录一起备份。
-- 记录文件损坏时：原文件存为 `devices.txt.damaged`，读不出的设备视为吊销，并暂停匿名访问；在本机管理页面核对后关闭开关。
+- `data/devices.txt`（设备记录与“仅限已配对设备”开关）、`data/devices-restricted.txt`（限定分组的设备）、`data/device.key`（签名密钥）随数据目录一起备份。
+- 记录文件损坏时：原文件另存为同名 `.damaged`，读不出的设备视为吊销，并暂停匿名访问；在本机管理页面核对后关闭开关。
 - 把自己挡在外面时：本机访问不受开关限制；或删除 `devices.txt` 后重启。
 - 反向代理须传递客户端地址与协议（`compose.cloud.yml` 已设置），否则限速会按代理地址合并计算。不要在代理开启含完整路径的访问日志：路径里有设备链接。
 - 监控：用“只读监控”设备轮询 `/api/v1/health/report`。
 
-## 升级到 M13
-- `data/managed.tsv` 与 `data/devices.txt` 增加了新字段，旧版本读不了：降级前先备份整个数据目录，或恢复升级前的副本。
-- 升级前已有的来源保持原样（不自动收录）；在“来源”页按需点“开关自动收录”。
-- `/api/v1/import/check` 已移除；脚本改为写入带 `"follow": true` 的来源后调用 `POST /api/v1/refresh`。
+## 升级与回退
+**升级**：停掉服务，换上新程序，启动。数据目录不用动。
+| 方式 | 操作 |
+|---|---|
+| 应用包 | 退出程序，用新版本替换程序目录 |
+| jar | 替换 `mediaflow.jar` 后重启 |
+| Docker（源码） | `git pull && docker compose up -d --build` |
+| Docker（镜像） | 设置 `MEDIAFLOW_IMAGE=<镜像:版本>` 后 `docker compose pull && docker compose up -d` |
+
+建议保留旧的 jar、程序目录或镜像标签，回退时要用。
+
+**回退**：按同样方法换回旧程序即可，可退到 M12 及以后的版本。旧版本里：
+- 频道、来源、授权、设备照常可用；
+- “自动收录”开关和忽略名单不起作用，升回新版本后还在（在旧版本里做的改动可能被升回后的记录覆盖：被删的名称仍不会自动收回，开着的自动收录仍然开着）；
+- 限定了分组的设备**链接暂时无效**（不会变成全部可看），升回后恢复。要撤销这类设备请在新版本里操作。
+
+**万一数据出问题**：每次换版本启动前，数据会先复制到 `data/upgrade-backups/<时间>/`（保留 3 份，含密钥，按密钥保管；退回 M12、M13 后再换回同一个新版本时不会重新复制，它们不记录版本）。停止服务，把其中的文件复制回 `data/`，并删除 `data/` 里有、而副本里没有的 `managed-extra.tsv`、`devices-restricted.txt`，再启动旧版本。副本之后做的改动会丢失。概览页提示“升级前的数据副本没有做成”时，检查磁盘和权限后重启。
+
+**版本说明**
+- 升级前已有的来源保持原样（不自动收录）；需要的话在“来源”页点“开关自动收录”。
+- `/api/v1/import/check` 自 M13 起移除；脚本改为写入带 `"follow": true` 的来源后调用 `POST /api/v1/refresh`。
+- 从 M10 及更早升级：原来自动生成的令牌视为初始密码，首次登录要求改掉；用它写脚本的，请改用新密码或在配置里固定 `admin-token`。
+- 从 M6 及更早升级另见下文 HTTPS 一节的不兼容变更。
 
 ## 日志与磁盘
 - 审计日志 `data/audit.log`（加密，约 2 MB 上限）。应用包与双击运行另有 `data/mediaflow.log`（加密，总量 40 MB 上限）。
 - 读取：管理页面“下载运行日志”；启动失败时以参数 `--export-log` 运行，得到明文副本 `data/mediaflow-export.log`，看完删除。
 - 服务器与 Docker 只输出到控制台，由 systemd 或容器日志限额管理。
-- 磁盘剩余不足 512 MB 时不再启动新的推流与转码。
+- 磁盘剩余不足 512 MB 时不再启动新的推流与转码，不足 500 MB 时概览页提示。

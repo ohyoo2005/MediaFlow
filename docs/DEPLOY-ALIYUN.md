@@ -46,5 +46,5 @@ docker compose -f compose.yml -f compose.tls.yml -f compose.cloud.yml up -d --bu
     docker run --rm -v mediaflow_$v:/d -v "$PWD":/b alpine tar xzf /b/$v.tgz -C /d
   done
   ```
-- 升级：`git checkout <新标签>` 后重新执行 `up -d --build`；回退同理。
+- 升级：`git checkout <新标签>` 后重新执行（带同样的三个 `-f`）`up -d --build`；回退同理。数据兼容性与升级前副本见[运维](OPERATIONS.md#升级与回退)。
 - 监控：用云监控探测 `https://tv.example.org/actuator/health`。

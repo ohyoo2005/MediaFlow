@@ -14,7 +14,7 @@ Java 25 LTS + Spring Boot 4.2。默认拒绝一切未登记授权依据的地址
 尚未发布版本时，可在 CI 运行记录里下载 `package-*`，或本地执行 `python3 ci/package.py`。
 
 - 内置播放器：`http://localhost:8080/player/`（托盘菜单“打开播放器”）。其他设备用向导最后给出的订阅地址。
-- 数据保存在系统用户目录（见[运维](docs/OPERATIONS.md#应用包与数据)），升级时直接替换程序目录即可。
+- 数据保存在系统用户目录（见[运维](docs/OPERATIONS.md#应用包与数据)），升级时直接替换程序目录即可，不满意可换回旧版本（见[升级与回退](docs/OPERATIONS.md#升级与回退)）。
 - 只在电脑开机且程序运行时定时更新信号源与证书。
 
 ### jar（需要 Java 25+）
@@ -43,14 +43,14 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 4. **自动检测与收录**：实测可用的频道自动收录，以后每次刷新继续复查、收录新频道，无需逐个挑选。之后可在“来源”页用“导入直播列表”添加更多。
 
 ## 日常维护
-- **分组**：“频道”页可编辑单个频道、批量移到分组、整组重命名。
+- **频道与分组**：“频道”页可搜索、编辑单个频道、批量移到分组或删除、整组重命名。
 - **删除来源**：只由它提供的频道一并删除；删除或改名过的频道不会被自动收回（以原名手动新增即恢复）。
 - **限定设备可看内容**：添加设备时勾选分组，之后可在设备列表里修改。仅对使用设备链接的访问生效，要挡住内网匿名访问须打开“仅限已配对设备”。节目单不按分组裁剪。
 - **提示**：有频道无可用线路、或画面放在未授权主机上时，管理页面会提示；后者可一键确认授权。
 - 网页播放器约 30 秒内同步列表变化，长暂停后自动重新接入。
 
 ## 在电视和手机上看
-在播放软件里填向导最后给出的地址，加上 `mode=auto`：`http://<电脑地址>:8080/playlist.m3u?mode=auto`。
+在播放软件里填向导最后（或“设置”页）给出的地址，可一键复制。地址形如`http://<电脑地址>:8080/playlist.m3u?mode=auto`。
 每个频道一条，线路失效时服务端自动换下一条。网速慢或设备旧时再加 `&q=smooth`（转成 480p，需要 FFmpeg，且占用电脑 CPU）。
 
 ### HTTPS
@@ -68,21 +68,15 @@ docker compose exec mediaflow cat /app/data/admin-token   # 首次启动生成�
 
 ## 接口
 完整定义见 `/openapi.yaml`。
-| 路径 | 鉴权 |
-|---|---|
-| `/player/` | 页面公开；频道列表同播放列表 |
-| `GET /api/v1/system`、`PUT /api/v1/system/autostart`、`POST /api/v1/system/password`、`/api/v1/import/preview`、`/api/v1/sources/{id}/channels`、`/api/v1/groups`、`POST /api/v1/groups/rename` | 同管理接口 |
-| `GET /playlist.m3u`、`/playlist.txt`、`/epg.xml` | 配置了 `playlist-token` 时需 `?token=` |
-| `GET /epg.xml.gz`、`/logos/{频道id}` | 同播放列表；`/playlist.*?ip=4` 或 `6` 按地址族过滤 |
-| `GET /api/v1/unmatched` | 同管理接口 |
-| `GET /api/v1/restreams` | 同管理接口 |
-| `GET /api/v1/missing`、`/api/v1/sources/status` | 同管理接口 |
-| `GET`/`PUT /api/v1/settings` | 同管理接口 |
-| `GET /api/v1/status`、`GET /api/v1/runs[/{id}]`、`POST`/`DELETE /api/v1/refresh` | `Authorization: Bearer <admin-token>`；未配置且数据目录无令牌时仅本机 |
-| `GET /actuator/health` | 无 |
-| `GET /actuator/prometheus`、`/actuator/info` | 同管理接口 |
+| 范围 | 路径 | 鉴权 |
+|---|---|---|
+| 播放 | `/playlist.m3u`、`/playlist.txt`（`?ip=4` 或 `6` 按地址族过滤）、`/epg.xml[.gz]`、`/logos/{id}` | 配置了 `playlist-token` 时需 `?token=` |
+| 网页播放器 | `/player/` | 页面公开；频道列表同播放列表 |
+| 设备链接 | `/sub/{ticket}/…`、`POST /api/v1/pair`、`/.well-known/mediaflow.json` | 链接本身或 6 位配对码 |
+| 管理 | 其余 `/api/v1/**` | `Authorization: Bearer <管理密码或 admin-token>` |
+| 监控 | `GET /actuator/health` 公开；`/actuator/prometheus`、`/actuator/info` 同管理接口 | |
 
 ## 开发
 `mvn verify`（编译告警即失败，含覆盖率、废代码与重复代码检查）；约定见 [AGENTS.md](AGENTS.md)。流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-文档：[架构](docs/ARCHITECTURE.md) · [运维](docs/OPERATIONS.md) · [路线图](docs/ROADMAP.md) · [安全](SECURITY.md)
+文档：[架构](docs/ARCHITECTURE.md) · [运维](docs/OPERATIONS.md) · [接入指南](docs/INTEGRATION.md) · [阿里云部署](docs/DEPLOY-ALIYUN.md) · [上游对照](docs/UPSTREAM.md) · [路线图](docs/ROADMAP.md) · [更新记录](CHANGELOG.md) · [安全](SECURITY.md)

@@ -7,6 +7,7 @@ import app.mediaflow.core.AuthorizationPolicy;
 import app.mediaflow.core.ConfigService;
 import app.mediaflow.core.DeviceRegistry;
 import app.mediaflow.core.IptvEngine;
+import app.mediaflow.core.UpgradeSnapshot;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Clock;
@@ -20,6 +21,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,11 +45,14 @@ class HealthController {
     private final ServiceAddresses addresses;
     private final AddressMemory memory;
     private final Clock clock;
+    private final String build;
     private volatile Set<String> reported = Set.of();
 
     HealthController(IptvEngine engine, ConfigService config, MediaFlowProperties properties,
                      AdminCredential credential, DeviceRegistry devices, Jobs jobs, CertificateMonitor certificate,
-                     ServiceAddresses addresses, AddressMemory memory, Clock clock) {
+                     ServiceAddresses addresses, AddressMemory memory, Clock clock,
+                     ObjectProvider<BuildProperties> build) {
+        this.build = MediaFlowApplication.buildId(build);
         this.engine = engine;
         this.config = config;
         this.properties = properties;
@@ -89,11 +95,16 @@ class HealthController {
         var previous = properties.publicUrl().isBlank() ? memory.observe(addresses.lan()).orElse(null) : null;
         // before the first refresh has finished there is nothing to complain about yet
         int streams = last == null ? 1 : engine.streams().size();
-        return Advisor.review(new Advisor.Facts(LocalDate.now(clock), clock.instant(),
+        var notices = new ArrayList<>(Advisor.review(new Advisor.Facts(LocalDate.now(clock), clock.instant(),
                 properties.sources().size() + managed.sources().size(), validUntil,
                 credential.initialPassword().isPresent(), streams, last == null ? null : last.finishedAt(),
                 jobs.interval(), failing, Files.getFileStore(properties.dataDirectory()).getUsableSpace(),
                 engine.mediaInspectionAvailable(), tls == null ? null : tls.state().name(),
-                devices.expiringWithin(DEVICE_NOTICE), devices.damaged(), previous));
+                devices.expiringWithin(DEVICE_NOTICE), devices.damaged(), previous)));
+        if (!UpgradeSnapshot.recorded(properties.dataDirectory(), build)) {
+            notices.add(new Advisor.Notice("warn", "upgrade-backup",
+                    "升级前的数据副本没有做成，请检查磁盘空间和目录权限，然后重启服务。"));
+        }
+        return List.copyOf(notices);
     }
 }

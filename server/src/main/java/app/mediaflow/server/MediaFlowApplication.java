@@ -21,6 +21,7 @@ import app.mediaflow.core.Prober;
 import app.mediaflow.core.Restreamer;
 import app.mediaflow.core.RunStore;
 import app.mediaflow.core.SafeFetcher;
+import app.mediaflow.core.UpgradeSnapshot;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -29,9 +30,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -42,6 +47,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @EnableConfigurationProperties(MediaFlowProperties.class)
 public class MediaFlowApplication {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MediaFlowApplication.class);
 
     public static void main(String[] args) {
         if (List.of(args).contains("--export-log") || Launcher.desktop(args)) Launcher.run(args);
@@ -163,8 +170,23 @@ public class MediaFlowApplication {
     }
 
     @Bean(destroyMethod = "close")
-    DataDirectoryLock dataDirectoryLock(MediaFlowProperties p) throws IOException {
-        return DataDirectoryLock.acquire(p.dataDirectory());
+    DataDirectoryLock dataDirectoryLock(MediaFlowProperties p, ObjectProvider<BuildProperties> build, Clock clock)
+            throws IOException {
+        var lock = DataDirectoryLock.acquire(p.dataDirectory());
+        // here, because everything that reads or writes data depends on this bean
+        try {
+            var kept = UpgradeSnapshot.take(p.dataDirectory(), buildId(build), clock);
+            if (kept != null) LOG.info("new build: the data as it was is kept in {}", kept);
+        } catch (IOException e) {
+            // the data stays readable by the previous version anyway; the self-check reports this
+            LOG.warn("could not copy the data before upgrading: {}", e.toString());
+        }
+        return lock;
+    }
+
+    static String buildId(ObjectProvider<BuildProperties> build) {
+        var info = build.getIfAvailable();
+        return info == null ? "unpackaged" : info.getVersion() + " " + info.getTime();
     }
 
     @Bean
